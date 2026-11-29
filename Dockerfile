@@ -22,8 +22,8 @@ LABEL distribution-scope="public"
 LABEL name="kueue-operator-rhel9-operator"
 LABEL cpe="cpe:/a:redhat:kueue_operator:1.4::el9"
 LABEL vendor="Red Hat, Inc."
-LABEL version=1.4.4
-LABEL release=1.4.4
+LABEL version=1.4.5
+LABEL release=1.4.5
 LABEL maintainer="Node team, <aos-node@redhat.com>"
 
 USER 1001

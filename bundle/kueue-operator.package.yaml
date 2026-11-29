@@ -2,4 +2,4 @@ packageName: kueue-operator
 defaultChannel: stable-v1.4
 channels:
 - name: stable-v1.4
-  currentCSV: kueue-operator.v1.4.4
+  currentCSV: kueue-operator.v1.4.5
