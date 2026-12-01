@@ -5,7 +5,7 @@
   },
   {
     "name": "must-gather",
-    "image": "registry.redhat.io/kueue/kueue-must-gather-rhel9@sha256:c4de896cb0e2f26ba4cb99dd82ac2ce8597e2f642ff4f28a661bf91ac2574163"
+    "image": "registry.redhat.io/kueue/kueue-must-gather-rhel9@sha256:b8746c9191d714ecbf67c5be4dca2a1b0ef481fbf2fb1c3b13d5ada64a6f76df"
   },
   {
     "name": "operand",
