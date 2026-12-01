@@ -1,4 +1,4 @@
-FROM registry.redhat.io/openshift4/ose-must-gather-rhel9@sha256:7b902f2f5719bbe3830a2774bc9ea5e83b78be516c7eac033a913495da0c161a as builder
+FROM registry.redhat.io/openshift4/ose-must-gather-rhel9@sha256:9d562446af69f79cd2627e0aa54e4a812d0fc5b3f7c2036e16ece9e12c29933a as builder
 
 FROM registry.redhat.io/ubi9/ubi-minimal-pqc@sha256:5e9a0970f73f4800445c3ce0ca0d6b7ea1a8c620b81e735d16432db09d6787bc
 
