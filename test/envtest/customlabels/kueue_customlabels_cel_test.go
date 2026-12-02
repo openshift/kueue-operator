@@ -149,6 +149,16 @@ var _ = Describe("CustomLabelsCEL", func() {
 		Expect(err.Error()).To(ContainSubstring("at most 6 labels are allowed for sourceKind ClusterQueue"))
 	})
 
+	It("should not allow more than 6 labels for the Cohort source kind", func(ctx context.Context) {
+		By("setting 7 Cohort-sourced labels")
+		err = setCustomLabels(ctx, customLabels(7, kueueopv1.SourceKindCohort))
+		Expect(err).To(HaveOccurred(),
+			"want error for 7 Cohort labels: %v", err)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
+			"want invalid for 7 Cohort labels: %v", err)
+		Expect(err.Error()).To(ContainSubstring("at most 6 labels are allowed for sourceKind Cohort"))
+	})
+
 	It("should not allow label and annotation to be set together", func(ctx context.Context) {
 		By("setting a SourceKey with both label and annotation set")
 		err = setCustomLabels(ctx, []kueueopv1.ControllerMetricsCustomLabel{
@@ -171,6 +181,30 @@ var _ = Describe("CustomLabelsCEL", func() {
 		)
 	})
 
+	It("should not allow sourceType Annotation and SourceKeyLabel to be set together", func(ctx context.Context) {
+		By("setting a SourceKey with both label and annotation set")
+		err = setCustomLabels(ctx, []kueueopv1.ControllerMetricsCustomLabel{
+			{
+				Name:       "label_0",
+				SourceKind: kueueopv1.SourceKindClusterQueue,
+				SourceKey: kueueopv1.SourceKey{
+					SourceType: kueueopv1.SourceAnnotation,
+					Label:      kueueopv1.SourceKeyLabel{Key: "foo.openshift.io/tenant"},
+				},
+			},
+		})
+		Expect(err).To(HaveOccurred(),
+			"want error for label with both label and annotation set: %v", err)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
+			"want invalid for label with both label and annotation set: %v", err)
+		Expect(err.Error()).To(
+			ContainSubstring("annotation is required when sourceType is Annotation, and forbidden otherwise"),
+		)
+		Expect(err.Error()).To(
+			ContainSubstring("label is required when sourceType is Label, and forbidden otherwise"),
+		)
+	})
+
 	It("should not allow label to not be specified when sourceType is label", func(ctx context.Context) {
 		By("setting a SourceKey with only sourceType")
 		err = setCustomLabels(ctx, []kueueopv1.ControllerMetricsCustomLabel{
@@ -183,10 +217,30 @@ var _ = Describe("CustomLabelsCEL", func() {
 			},
 		})
 		Expect(err).To(HaveOccurred(),
-			"want error for label with both label and annotation set: %v", err)
+			"want error for label missing when source type is label: %v", err)
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
-			"want invalid for label with both label and annotation set: %v", err)
-		Expect(err.Error()).To(ContainSubstring("label is required when sourceType is Label, and forbidden otherwis"))
+			"want invalid for label missing when source type is label: %v", err)
+		Expect(err.Error()).To(ContainSubstring("label is required when sourceType is Label, and forbidden otherwise"))
+	})
+
+	It("should not allow annotation to not be specified when sourceType is annotation", func(ctx context.Context) {
+		By("setting a SourceKey with only sourceType")
+		err = setCustomLabels(ctx, []kueueopv1.ControllerMetricsCustomLabel{
+			{
+				Name:       "label_0",
+				SourceKind: kueueopv1.SourceKindClusterQueue,
+				SourceKey: kueueopv1.SourceKey{
+					SourceType: kueueopv1.SourceAnnotation,
+				},
+			},
+		})
+		Expect(err).To(HaveOccurred(),
+			"want error for annotation missing when source type is annotation: %v", err)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
+			"want invalid for annotation missing when source type is annotation: %v", err)
+		Expect(err.Error()).To(
+			ContainSubstring("annotation is required when sourceType is Annotation, and forbidden otherwise"),
+		)
 	})
 
 	It("should not allow labels with the same name", func(ctx context.Context) {
