@@ -40,6 +40,7 @@ type PodSetAssignmentApplyConfiguration struct {
 	// This field will not change in case of quota reclaim.
 	// Value could be missing for Workloads created before this field was added,
 	// in that case spec.podSets[*].count value will be used.
+	//
 	Count *int32 `json:"count,omitempty"`
 	// topologyAssignment indicates the topology assignment divided into
 	// topology domains corresponding to the lowest level of the topology.
@@ -152,6 +153,7 @@ type PodSetAssignmentApplyConfiguration struct {
 	// roots: [1, 2]
 	// podCounts:
 	// universal: 1
+	//
 	TopologyAssignment *TopologyAssignmentApplyConfiguration `json:"topologyAssignment,omitempty"`
 	// delayedTopologyRequest indicates the topology assignment is delayed.
 	// Topology assignment might be delayed in case there is ProvisioningRequest
@@ -159,7 +161,17 @@ type PodSetAssignmentApplyConfiguration struct {
 	// Kueue schedules the second pass of scheduling for each workload with at
 	// least one PodSet which has delayedTopologyRequest=true and without
 	// topologyAssignment.
+	//
 	DelayedTopologyRequest *kueuev1beta2.DelayedTopologyRequestState `json:"delayedTopologyRequest,omitempty"`
+	// partialPreemption describes an in-progress partial preemption of this
+	// PodSet. Only Kueue sets it. Kueue releases the quota of the Pods in
+	// excess of retainedCount only after they have terminated: it then lowers
+	// count to retainedCount and resourceUsage in proportion.
+	//
+	// This field is alpha-level. Kueue sets it only when the PartialPreemption
+	// feature gate is enabled.
+	//
+	PartialPreemption *PodSetPartialPreemptionStatusApplyConfiguration `json:"partialPreemption,omitempty"`
 }
 
 // PodSetAssignmentApplyConfiguration constructs a declarative configuration of the PodSetAssignment type for use with
@@ -219,5 +231,13 @@ func (b *PodSetAssignmentApplyConfiguration) WithTopologyAssignment(value *Topol
 // If called multiple times, the DelayedTopologyRequest field is set to the value of the last call.
 func (b *PodSetAssignmentApplyConfiguration) WithDelayedTopologyRequest(value kueuev1beta2.DelayedTopologyRequestState) *PodSetAssignmentApplyConfiguration {
 	b.DelayedTopologyRequest = &value
+	return b
+}
+
+// WithPartialPreemption sets the PartialPreemption field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PartialPreemption field is set to the value of the last call.
+func (b *PodSetAssignmentApplyConfiguration) WithPartialPreemption(value *PodSetPartialPreemptionStatusApplyConfiguration) *PodSetAssignmentApplyConfiguration {
+	b.PartialPreemption = value
 	return b
 }
