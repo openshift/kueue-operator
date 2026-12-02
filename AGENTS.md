@@ -6,7 +6,8 @@ Kubernetes operator that manages the Kueue job queue controller on OpenShift. Bu
 
 - **Module:** `github.com/openshift/kueue-operator`
 - **Go version:** 1.25.0
-- **Build flags:** `-tags strictfipsruntime`
+- **Build flags:** `-tags strictfipsruntime,no_openssl`
+- **Build environment:** `CGO_ENABLED=0 GOFIPS140=certified`
 
 ## Common Commands
 
