@@ -1,3 +1,4 @@
+# TODO: Upgrade to Go 1.26+ go-toolset image when available in rhel9/go-toolset
 FROM registry.redhat.io/rhel9/go-toolset:9.9-1796061122 AS builder
 # go-toolset runs as UID 1001; the build writes into the root-owned COPY tree.
 USER 0
@@ -11,7 +12,7 @@ COPY . .
 WORKDIR /workspace/upstream/kueue
 RUN ./build.sh
 
-FROM registry.redhat.io/ubi9/ubi-minimal-pqc@sha256:5e9a0970f73f4800445c3ce0ca0d6b7ea1a8c620b81e735d16432db09d6787bc
+FROM registry.redhat.io/ubi9/ubi-micro@sha256:dbd325b96bcd432dd42816d31412bdf1dc0fb973b79ed310344bc23c76c068db
 WORKDIR /
 COPY --from=builder /workspace/upstream/kueue/src/bin/manager /
 USER 65532:65532

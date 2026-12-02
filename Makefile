@@ -9,7 +9,12 @@ include $(addprefix ./vendor/github.com/openshift/build-machinery-go/make/, \
 
 # Exclude e2e tests from unit testing
 GO_TEST_PACKAGES :=./pkg/...
-GO_BUILD_FLAGS :=-tags strictfipsruntime
+GO_BUILD_FLAGS :=-tags strictfipsruntime,no_openssl
+export GOFIPS140=certified
+
+# CGO_ENABLED=0 is scoped to the build target so that go test -race (which
+# requires cgo) keeps working during unit/e2e tests.
+build: export CGO_ENABLED=0
 
 IMAGE_REGISTRY ?=registry.svc.ci.openshift.org
 
