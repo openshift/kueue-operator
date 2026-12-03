@@ -1,7 +1,7 @@
 [
   {
     "name": "operator",
-    "image": "quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-operator-main@sha256:e45c06d58dbb0d4df4d7c0833a5cf50cc22ae6184236455bba0611d4c1b5c66d "
+    "image": "quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-operator-main@sha256:41164810484c7d879786695ff78990e69df9c256bb4df2ce9e3f1b448c37c75c "
   },
   {
     "name": "must-gather",
