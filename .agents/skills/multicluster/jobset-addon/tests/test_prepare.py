@@ -30,11 +30,13 @@ def fixture():
     ]}
     by_kind["AddOnTemplate"]["spec"] = {"agentSpec": {
         "workload": {"manifests": [
-            {"kind": "Subscription", "metadata": {"name": module.PACKAGE,
+            {"apiVersion": "operators.coreos.com/v1alpha1", "kind": "Subscription",
+             "metadata": {"name": module.PACKAGE,
              "namespace": module.NAMESPACE}, "spec": {"name": module.PACKAGE,
              "channel": "reviewed-channel", "source": "reviewed-catalog",
              "installPlanApproval": "Automatic"}},
-            {"kind": module.OPERATOR_KIND, "metadata": {"name": "cluster"}},
+            {"apiVersion": "operator.openshift.io/v1", "kind": module.OPERATOR_KIND,
+             "metadata": {"name": "cluster"}},
         ]},
         "manifestConfigs": [{"resourceIdentifier": {"resource": "subscriptions",
                              "name": module.PACKAGE, "namespace": module.NAMESPACE}}],
@@ -106,11 +108,23 @@ class PreparationTests(unittest.TestCase):
         docs = fixture(); resource(docs, "Placement")["metadata"]["namespace"] = "other"; cases.append(docs)
         docs = fixture(); agent(docs)["workload"]["manifests"][0]["spec"]["name"] = "other"; cases.append(docs)
         docs = fixture(); agent(docs)["workload"]["manifests"].append({"kind": "Job"}); cases.append(docs)
+        docs = fixture(); agent(docs)["workload"]["manifests"].append(
+            {"apiVersion": "apps/v1", "kind": "Deployment"}); cases.append(docs)
+        docs = fixture(); manifests = agent(docs)["workload"]["manifests"]
+        manifests[0]["apiVersion"] = "cluster.open-cluster-management.io/v1beta2"; cases.append(docs)
         docs = fixture(); agent(docs)["workload"]["manifests"].pop(); cases.append(docs)
         docs = fixture(); manifests = agent(docs)["workload"]["manifests"]; manifests.append(copy.deepcopy(manifests[0])); cases.append(docs)
         for docs in cases:
             with self.subTest(docs=docs), self.assertRaises(ValueError):
                 module.prepare(docs, "target", "Manual")
+
+    def test_rbac_and_namespace_resources_pass_allow_list(self):
+        docs = fixture()
+        agent(docs)["workload"]["manifests"].append(
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole",
+             "metadata": {"name": "work-agent-role"}})
+        prepared = module.prepare(docs, "target", "Manual")
+        self.assertEqual(len(agent(prepared)["workload"]["manifests"]), 3)
 
     def test_cli_no_overwrite_and_invalid_input_no_output(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,9 +153,20 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(smoke["kind"], "LeaderWorkerSet")
             self.assertEqual(smoke["spec"]["replicas"], 1)
             self.assertEqual(smoke["spec"]["leaderWorkerTemplate"]["size"], 2)
+            worker = smoke["spec"]["leaderWorkerTemplate"]["workerTemplate"]["spec"]
+            self.assertTrue((ROOT / "assets" / "smoke-network-policy.yaml").is_file())
         else:
             self.assertEqual(smoke["kind"], "JobSet")
             self.assertEqual(smoke["spec"]["replicatedJobs"][0]["replicas"], 2)
+            worker = smoke["spec"]["replicatedJobs"][0]["template"]["spec"]["template"]["spec"]
+        self.assertFalse(worker["automountServiceAccountToken"])
+        self.assertTrue(worker["securityContext"]["runAsNonRoot"])
+        container = worker["containers"][0]
+        self.assertEqual(container["securityContext"]["capabilities"]["drop"], ["ALL"])
+        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+        self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
+        self.assertIn("cpu", container["resources"]["limits"])
+        self.assertIn("memory", container["resources"]["limits"])
         metadata = yaml.safe_load((ROOT / "SKILL.md").read_text().split("---", 2)[1])
         self.assertEqual(metadata["name"], ROOT.name)
         self.assertLessEqual(len(metadata["description"]), 1024)

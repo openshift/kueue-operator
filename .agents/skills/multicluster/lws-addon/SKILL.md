@@ -144,7 +144,7 @@ Use actual Deployment names from the reviewed CSV if they change. Require operat
 
 ## 5. Functional test through hub ManifestWork; clean up
 
-Create a **fresh unique namespace** on the spoke using `metadata.generateName: lws-addon-smoke-`. Record the returned name as `$SMOKE`; stop on empty/failed creation. Generate a unique `$TEST_WORK` name, confirm it does not exist on the hub, and create (not overwrite) a ManifestWork in `$CLUSTER` whose sole manifest is the bundled `assets/smoke-test.yaml`, with `metadata.namespace` set to `$SMOKE`. Use a YAML parser for embedding; never hard-code a previous test namespace. Keep the namespace outside ManifestWork ownership so test cleanup can be handled explicitly.
+Create a **fresh unique namespace** on the spoke using `metadata.generateName: lws-addon-smoke-`. Record the returned name as `$SMOKE`; stop on empty/failed creation. Before applying any workload, create the bundled `assets/smoke-network-policy.yaml` NetworkPolicy in `$SMOKE` on the spoke (set `metadata.namespace: $SMOKE`), so the namespace's pods are network-isolated. Generate a unique `$TEST_WORK` name, confirm it does not exist on the hub, and create (not overwrite) a ManifestWork in `$CLUSTER` whose sole manifest is the bundled `assets/smoke-test.yaml`, with `metadata.namespace` set to `$SMOKE`. Use a YAML parser for embedding; never hard-code a previous test namespace. Keep the namespace and NetworkPolicy outside ManifestWork ownership so test cleanup can be handled explicitly.
 
 This exercises the work agent's aggregated workload permissions as well as the CRD, webhook, controller and pods. Wait for ManifestWork `Applied=True`, then:
 

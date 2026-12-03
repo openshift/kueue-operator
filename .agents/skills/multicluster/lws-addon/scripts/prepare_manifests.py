@@ -20,6 +20,27 @@ KINDS = {
     "ClusterManagementAddOn": ADDON,
     "Placement": f"{ADDON}-placement",
 }
+# Reviewed allow-list of embedded manifest resources (API group, kind). The
+# add-on is OLM-driven; anything outside this set (for example an installer
+# Deployment or Job from `deploy` instead of `deploy-ocp`) is rejected.
+ALLOWED_MANIFESTS = {
+    ("", "Namespace"),
+    ("", "ServiceAccount"),
+    ("operators.coreos.com", "Subscription"),
+    ("operator.openshift.io", OPERATOR_KIND),
+    ("rbac.authorization.k8s.io", "ClusterRole"),
+    ("rbac.authorization.k8s.io", "ClusterRoleBinding"),
+    ("rbac.authorization.k8s.io", "Role"),
+    ("rbac.authorization.k8s.io", "RoleBinding"),
+}
+
+
+def api_group(doc):
+    """Return the API group of a manifest document, or None when invalid."""
+    version = doc.get("apiVersion")
+    if not isinstance(version, str) or not version:
+        return None
+    return version.partition("/")[0]
 
 
 def prepare(documents, cluster, approval):
@@ -70,8 +91,9 @@ def prepare(documents, cluster, approval):
     operators = [doc for doc in manifests if doc.get("kind") == OPERATOR_KIND]
     if len(operators) != 1 or operators[0]["metadata"]["name"] != "cluster":
         raise ValueError("expected deploy-ocp operator CR named cluster")
-    if any(doc.get("kind") in ("Deployment", "Job") for doc in manifests):
-        raise ValueError("unexpected installer workload; use deploy-ocp, not deploy")
+    for doc in manifests:
+        if not isinstance(doc, dict) or (api_group(doc), doc.get("kind")) not in ALLOWED_MANIFESTS:
+            raise ValueError("manifest outside reviewed allow-list; use deploy-ocp, not deploy")
     subscription["spec"]["installPlanApproval"] = approval
     feedback = agent.get("manifestConfigs", [])
     if not any(rule.get("resourceIdentifier", {}).get("resource") == "subscriptions"
