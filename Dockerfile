@@ -1,5 +1,5 @@
 # TODO: Upgrade to Go 1.26+ go-toolset image when available in rhel9/go-toolset
-FROM registry.redhat.io/rhel9/go-toolset:9.9-1796061122 AS builder
+FROM registry.redhat.io/rhel9/go-toolset:9.9-1796230037 AS builder
 # go-toolset runs as UID 1001; the build writes into the root-owned COPY tree.
 USER 0
 WORKDIR /go/src/github.com/openshift/kueue-operator
