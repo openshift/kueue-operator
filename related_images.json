@@ -9,6 +9,6 @@
   },
   {
     "name": "operand",
-    "image": "registry.redhat.io/kueue/kueue-rhel9@sha256:c997d1e97f6752a2cea6f01a72c889abbffba0a91113d0866c7ff9f06eec14b5"
+    "image": "registry.redhat.io/kueue/kueue-rhel9@sha256:dd686cccf17880b8c87789f39dd4c84793708c62ca57544d8f455e85b2e69134"
   }
 ]
