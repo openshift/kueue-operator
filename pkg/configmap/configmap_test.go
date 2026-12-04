@@ -1910,7 +1910,7 @@ webhook:
 
 	for desc, tc := range testCases {
 		t.Run(desc, func(t *testing.T) {
-			got, err := BuildConfigMap("test", tc.configuration, tc.gvrToKind, tc.draConsumableCapacityEnabled, tc.tlsOpts)
+			got, err := BuildConfigMap("test", tc.configuration, tc.gvrToKind, true, tc.draConsumableCapacityEnabled, tc.tlsOpts)
 			if err != nil && tc.wantErr == nil {
 				t.Fatalf("Unexpected error: want=%v, got=%v", tc.wantErr, err)
 			}
@@ -1977,10 +1977,94 @@ func TestBuildFeatureGatesForDRASources(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			got := buildFeatureGates(tc.kueueCfg, tc.draConsumableCapacityEnabled)
+			got := buildFeatureGates(tc.kueueCfg, true, tc.draConsumableCapacityEnabled)
 			if diff := cmp.Diff(tc.want, got); diff != "" {
 				t.Fatalf("unexpected feature gates (-want,+got):\n%s", diff)
 			}
 		})
 	}
+}
+
+// TestBuildFeatureGatesDRAUnavailable verifies that when the DRA GA API
+// (resource.k8s.io/v1 DeviceClass) is not available, the default-on DRA
+// integration feature gate family is explicitly disabled so the operand does not
+// crash-loop watching resource.k8s.io/v1 DeviceClass.
+func TestBuildFeatureGatesDRAUnavailable(t *testing.T) {
+	disabledDRAFamily := map[string]bool{
+		"KueueDRAIntegration":                     false,
+		"KueueDRAIntegrationExtendedResource":     false,
+		"KueueDRAIntegrationPartitionableDevices": false,
+		"KueueDRAIntegrationConsumableCapacity":   false,
+	}
+
+	testCases := map[string]struct {
+		kueueCfg kueue.KueueConfiguration
+		want     map[string]bool
+	}{
+		"disables the DRA gate family when no other gates are set": {
+			kueueCfg: kueue.KueueConfiguration{},
+			want:     disabledDRAFamily,
+		},
+		"disables the DRA gate family even when capacity sources are configured": {
+			kueueCfg: kueue.KueueConfiguration{
+				Resources: kueue.Resources{DeviceClassMappings: []kueue.DeviceClassMapping{
+					{Sources: []kueue.DeviceClassSourceConfig{{Type: kueue.DeviceClassSourceTypeCapacity}}},
+				}},
+			},
+			want: disabledDRAFamily,
+		},
+		"disables the DRA gate family alongside unrelated enabled gates": {
+			kueueCfg: kueue.KueueConfiguration{
+				Integrations: kueue.Integrations{
+					Frameworks: []kueue.KueueIntegration{kueue.KueueIntegrationSparkApplication},
+				},
+			},
+			want: map[string]bool{
+				"SparkApplicationIntegration":             true,
+				"KueueDRAIntegration":                     false,
+				"KueueDRAIntegrationExtendedResource":     false,
+				"KueueDRAIntegrationPartitionableDevices": false,
+				"KueueDRAIntegrationConsumableCapacity":   false,
+			},
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			// draConsumableCapacityEnabled can never be true when the DRA APIs are
+			// unavailable, so it is always false here.
+			got := buildFeatureGates(tc.kueueCfg, false, false)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Fatalf("unexpected feature gates (-want,+got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestBuildResourcesDRAAvailability verifies that deviceClassMappings are dropped
+// from the rendered configuration when the DRA GA API is unavailable, and rendered
+// otherwise.
+func TestBuildResourcesDRAAvailability(t *testing.T) {
+	withMappings := kueue.Resources{DeviceClassMappings: []kueue.DeviceClassMapping{
+		{Name: "gpu.memory", DeviceClassNames: []kueue.DeviceClassName{"gpu.example.com"}},
+	}}
+
+	t.Run("drops mappings when DRA APIs are unavailable", func(t *testing.T) {
+		if got := buildResources(withMappings, false, false); got != nil {
+			t.Fatalf("expected nil resources when DRA APIs are unavailable, got: %+v", got)
+		}
+	})
+
+	t.Run("renders mappings when DRA APIs are available", func(t *testing.T) {
+		got := buildResources(withMappings, true, false)
+		if got == nil || len(got.DeviceClassMappings) != 1 {
+			t.Fatalf("expected one device class mapping when DRA APIs are available, got: %+v", got)
+		}
+	})
+
+	t.Run("returns nil when there are no mappings", func(t *testing.T) {
+		if got := buildResources(kueue.Resources{}, true, false); got != nil {
+			t.Fatalf("expected nil resources when there are no mappings, got: %+v", got)
+		}
+	})
 }
