@@ -1,9 +1,4 @@
-# Temporarily use upstream Go until an OpenShift CI builder image with Go 1.27 is available.
-FROM docker.io/library/golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS golang
-
-FROM registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.26-openshift-5.0 AS build
-COPY --from=golang /usr/local/go /usr/local/go
-ENV GOROOT=/usr/local/go PATH=/usr/local/go/bin:${PATH} GOTOOLCHAIN=local
+FROM registry.ci.openshift.org/ocp/builder:rhel-9-golang-1.27-openshift-5.2 AS build
 
 WORKDIR /workspace
 COPY . .
