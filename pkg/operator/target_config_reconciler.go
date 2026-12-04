@@ -341,6 +341,39 @@ func (c *TargetConfigReconciler) sync(ctx context.Context, syncCtx factory.SyncC
 			}
 		}
 	}
+
+	// Handle deletion before the DRA availability guard below. Cleanup and finalizer
+	// removal must not be blocked by a failed DRA discovery check, which can happen
+	// right after an operator restart before availability has been confirmed; otherwise
+	// a terminating Kueue instance would stay in place while discovery keeps failing.
+	if kueue.DeletionTimestamp != nil {
+		klog.Infof("Kueue instance %s is being deleted. Initiating cleanup...", kueue.Name)
+
+		cleanupResources := []func(context.Context) error{
+			c.cleanUpWebhooks,
+			c.cleanUpCertificatesAndIssuers,
+			c.cleanUpClusterRoles,
+			c.cleanUpClusterRoleBindings,
+			c.cleanUpResources,
+		}
+
+		for _, step := range cleanupResources {
+			if err := step(ctx); err != nil {
+				return err
+			}
+		}
+
+		klog.Info("Finished cleanup. Proceeding with finalizer removal.")
+
+		if err := c.removeFinalizerFromKueueInstance(ctx, kueue); err != nil {
+			klog.Errorf("Failed to remove finalizer from Kueue instance %s: %v", kueue.Name, err)
+		} else {
+			klog.Infof("Finalizer successfully removed from Kueue instance %s", kueue.Name)
+		}
+
+		return nil
+	}
+
 	// Check DRA API availability (resource.k8s.io/v1).
 	// DRA is GA in Kubernetes 1.34+ (OCP 4.21+).
 	//
@@ -445,34 +478,6 @@ func (c *TargetConfigReconciler) sync(ctx context.Context, syncCtx factory.SyncC
 
 	specAnnotations := map[string]string{
 		"kueueoperator.kueue.openshift.io/cluster": strconv.FormatInt(kueue.Generation, 10),
-	}
-
-	if kueue.DeletionTimestamp != nil {
-		klog.Infof("Kueue instance %s is being deleted. Initiating cleanup...", kueue.Name)
-
-		cleanupResources := []func(context.Context) error{
-			c.cleanUpWebhooks,
-			c.cleanUpCertificatesAndIssuers,
-			c.cleanUpClusterRoles,
-			c.cleanUpClusterRoleBindings,
-			c.cleanUpResources,
-		}
-
-		for _, step := range cleanupResources {
-			if err := step(ctx); err != nil {
-				return err
-			}
-		}
-
-		klog.Info("Finished cleanup. Proceeding with finalizer removal.")
-
-		if err := c.removeFinalizerFromKueueInstance(ctx, kueue); err != nil {
-			klog.Errorf("Failed to remove finalizer from Kueue instance %s: %v", kueue.Name, err)
-		} else {
-			klog.Infof("Finalizer successfully removed from Kueue instance %s", kueue.Name)
-		}
-
-		return nil
 	}
 
 	issuer, _, err := c.manageIssuerCR(ctx, kueue)
