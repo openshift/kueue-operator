@@ -1,0 +1,25 @@
+# Apply only in a newly created, disposable namespace using oc -n "$SMOKE".
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: smoke-test
+spec:
+  secretName: smoke-test-tls
+  duration: 1h
+  renewBefore: 15m
+  dnsNames:
+    - smoke-test.example.invalid
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned
+    kind: Issuer
+    group: cert-manager.io
