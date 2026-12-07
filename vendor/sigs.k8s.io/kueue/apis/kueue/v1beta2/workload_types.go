@@ -56,6 +56,15 @@ type WorkloadSpec struct {
 	// +optional
 	Priority *int32 `json:"priority,omitempty"`
 
+	// priorityBoost is added to priority to get the effective priority of the Workload.
+	// Kueue uses the effective priority to order Workloads and to select preemption candidates.
+	// A positive value raises the effective priority and a negative value lowers it.
+	// If unspecified, the boost is 0.
+	//
+	// This is an alpha field and requires enabling PriorityBoost feature gate.
+	// +optional
+	PriorityBoost *int32 `json:"priorityBoost,omitempty"`
+
 	// active determines if a workload can be admitted into a queue.
 	// Changing active from true to false will evict any running workloads.
 	// Possible values are:
@@ -84,6 +93,36 @@ type WorkloadSpec struct {
 	// +kubebuilder:validation:MaxItems=8
 	// +optional
 	PreemptionGates []PreemptionGate `json:"preemptionGates,omitempty"`
+
+	// waitForPodsReady defines the per-workload pods-ready timeouts.
+	//
+	// This is an alpha field and requires enabling WorkloadLevelWaitForPodsReady feature gate.
+	//
+	// If unspecified, the cluster-wide WaitForPodsReady is used.
+	// +optional
+	WaitForPodsReady *WaitForPodsReady `json:"waitForPodsReady,omitempty"`
+}
+
+// +kubebuilder:validation:MinProperties=1
+type WaitForPodsReady struct {
+	// timeoutSeconds defines the maximum time the workload may remain
+	// admitted before all pods are in a Ready or Succeeded state.
+	// When elapsed, the workload is evicted with reason PodsReadyTimeout.
+	// If both this field and the cluster-wide WaitForPodsReady.Timeout are set,
+	// this field takes precedence.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty"`
+
+	// recoveryTimeoutSeconds defines a timeout, measured since the workload
+	// loses readiness after a Workload is Admitted and running.
+	// After exceeding the timeout the corresponding job gets suspended again
+	// and requeued after the backoff delay.
+	// If both this field and the cluster-wide WaitForPodsReady.RecoveryTimeout
+	// are set, this field takes precedence.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	RecoveryTimeoutSeconds *int64 `json:"recoveryTimeoutSeconds,omitempty"`
 }
 
 // PriorityClassGroup indicates the API group of the PriorityClass object.
@@ -208,6 +247,7 @@ type PodSetTopologyRequest struct {
 
 	// subGroupCount indicates the count of replicated Jobs (groups) within a PodSet.
 	// For example, in the context of JobSet this value is read from jobset.sigs.k8s.io/replicatedjob-replicas.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	SubGroupCount *int32 `json:"subGroupCount,omitempty"`
 
@@ -231,6 +271,7 @@ type PodSetTopologyRequest struct {
 	// in `kueue.x-k8s.io/podset-slice-required-topology` annotation.
 	//
 	// +optional
+	// +kubebuilder:validation:Minimum=1
 	PodSetSliceSize *int32 `json:"podSetSliceSize,omitempty"`
 
 	// podsetSliceRequiredTopologyConstraints defines all layers of slice
@@ -437,6 +478,17 @@ type PodSetAssignment struct {
 	//
 	// +optional
 	DelayedTopologyRequest *DelayedTopologyRequestState `json:"delayedTopologyRequest,omitempty"`
+
+	// partialPreemption describes an in-progress partial preemption of this
+	// PodSet. Only Kueue sets it. Kueue releases the quota of the Pods in
+	// excess of retainedCount only after they have terminated: it then lowers
+	// count to retainedCount and resourceUsage in proportion.
+	//
+	// This field is alpha-level. Kueue sets it only when the PartialPreemption
+	// feature gate is enabled.
+	//
+	// +optional
+	PartialPreemption *PodSetPartialPreemptionStatus `json:"partialPreemption,omitempty"`
 }
 
 // DelayedTopologyRequestState indicates the state of the delayed TopologyRequest.
@@ -452,6 +504,29 @@ const (
 	// DelayedTopologyRequestStateReady indicates the delayed TopologyRequest is was requested and completed.
 	DelayedTopologyRequestStateReady DelayedTopologyRequestState = "Ready"
 )
+
+// PodSetPartialPreemptionStatus describes an in-progress partial preemption of
+// a PodSet.
+type PodSetPartialPreemptionStatus struct {
+	// retainedCount is the number of Pods that the latest partial preemption
+	// leaves in the PodSet. It records Kueue's decision, not an observed Pod
+	// count.
+	//
+	// The shrink is in progress while the assignment's count is higher than
+	// retainedCount: Kueue evicts the Pods in excess of retainedCount. Once
+	// none of them is left, including terminating Pods, Kueue lowers count
+	// to retainedCount and resourceUsage in proportion. From then on this
+	// field stays set and has no further effect.
+	//
+	// retainedCount is at least the PodSet's
+	// partialPreemption.minRetainedCount and at most the assignment's count.
+	// Kueue may lower it for another partial preemption, but never raises it
+	// within the same admission.
+	//
+	// +required
+	// +kubebuilder:validation:Minimum=0
+	RetainedCount *int32 `json:"retainedCount,omitempty"`
+}
 
 // +kubebuilder:validation:XValidation:rule="self.slices.all(x, size(x.valuesPerLevel) == size(self.levels))", message="valuesPerLevel must have the same length as the number of levels in this TopologyAssignment"
 type TopologyAssignment struct {
@@ -552,7 +627,7 @@ type TopologyAssignmentSlicePodCounts struct {
 	Individual []int32 `json:"individual,omitempty"`
 }
 
-// +kubebuilder:validation:XValidation:rule="has(self.minCount) ? self.minCount <= self.count : true", message="minCount should be positive and less or equal to count"
+// +kubebuilder:validation:XValidation:rule="has(self.minCount) ? self.minCount <= self.count : true", message="minCount should be less or equal to count"
 type PodSet struct {
 	// name is the PodSet name.
 	// +kubebuilder:default=main
@@ -592,13 +667,37 @@ type PodSet struct {
 	// This is an alpha field and requires enabling PartialAdmission feature gate.
 	//
 	// +optional
-	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Minimum=0
 	MinCount *int32 `json:"minCount,omitempty"`
 
 	// topologyRequest defines the topology request for the PodSet.
 	//
 	// +optional
 	TopologyRequest *PodSetTopologyRequest `json:"topologyRequest,omitempty"`
+
+	// partialPreemption configures partial preemption of this PodSet, in which
+	// Kueue shrinks the PodSet instead of evicting the whole Workload.
+	// If unset, Kueue does not shrink this PodSet.
+	//
+	// This field is alpha-level, and is ignored by Kueue when the
+	// PartialPreemption feature gate is disabled.
+	//
+	// +optional
+	PartialPreemption *PodSetPartialPreemption `json:"partialPreemption,omitempty"`
+}
+
+// PodSetPartialPreemption configures partial preemption of a PodSet.
+type PodSetPartialPreemption struct {
+	// minRetainedCount is the minimum number of Pods that the PodSet keeps
+	// when Kueue partially preempts it. Partial preemption does not shrink
+	// the PodSet below this number.
+	//
+	// It does not prevent eviction of the whole Workload. It is independent
+	// of the PodSet's minCount, which controls partial admission.
+	//
+	// +required
+	// +kubebuilder:validation:Minimum=0
+	MinRetainedCount *int32 `json:"minRetainedCount,omitempty"`
 }
 
 type PreemptionGate struct {
@@ -622,6 +721,8 @@ type WorkloadStatus struct {
 	// - Finished: the associated workload finished running (failed or succeeded).
 	// - PodsReady: at least `.spec.podSets[*].count` Pods are ready or have
 	// succeeded.
+	// - PodsScheduled: all the Pods required by the admission have been
+	// scheduled or have succeeded.
 	// conditions are limited to 16 items.
 	//
 	// +optional
@@ -689,7 +790,7 @@ type WorkloadStatus struct {
 	// This field is optional.
 	//
 	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=20
+	// +kubebuilder:validation:MaxItems=50
 	// +kubebuilder:validation:items:MaxLength=256
 	// +optional
 	NominatedClusterNames []string `json:"nominatedClusterNames,omitempty"`
@@ -953,6 +1054,14 @@ const (
 	// This also includes exceeding ClusterQueue nominal + borrowingLimit constraints.
 	WorkloadQuotaReservedReasonExceedsMaxQuota = "ExceedsMaxQuota"
 
+	// WorkloadQuotaReservedReasonUnrecordableResourceUsage indicates that an admitted
+	// PodSet total cannot be stored in PodSetAssignment.resourceUsage. A Quantity holds
+	// at most MaxInt64 in the unit it reports, so a non-CPU total past that, or a CPU
+	// total past MaxInt64 cores, would be written back capped. The workload is not
+	// admitted: the cache must not rebuild usage from the cap, and the admission is
+	// not retried when the capped value is not divisible by the Pod count.
+	WorkloadQuotaReservedReasonUnrecordableResourceUsage = "UnrecordableResourceUsage"
+
 	// WorkloadQuotaReservedReasonTopologyPlacementFailed indicates that the workload has topology
 	// requirements that cannot be satisfied with the current cluster topology usage.
 	WorkloadQuotaReservedReasonTopologyPlacementFailed = "TopologyPlacementFailed"
@@ -965,6 +1074,10 @@ const (
 	// misconfiguration, such as missing LocalQueue or ClusterQueue.
 	WorkloadQuotaReservedReasonMisconfigured = "Misconfigured"
 
+	// WorkloadQuotaReservedReasonAssignmentError indicates kueue failed to create an assignment
+	// due to an unexpected error propagated from downstream.
+	WorkloadQuotaReservedReasonAssignmentError = "AssignmentError"
+
 	// WorkloadQuotaReservedReasonSuspended indicates that the workload is inadmissible because
 	// the LocalQueue or ClusterQueue StopPolicy is active.
 	WorkloadQuotaReservedReasonSuspended = "Suspended"
@@ -975,6 +1088,14 @@ const (
 	// WorkloadQuotaReservedReasonWaitingForPodsReady indicates that the workload is waiting
 	// for previously admitted workloads to reach PodsReady condition under waitForPodsReady configuration.
 	WorkloadQuotaReservedReasonWaitingForPodsReady = "WaitingForPodsReady"
+
+	// WorkloadQuotaReservedReasonDRAResourcesUnresolved indicates that quota reservation
+	// failed because the workload's DRA resources could not be resolved.
+	WorkloadQuotaReservedReasonDRAResourcesUnresolved = "DRAResourcesUnresolved"
+
+	// WorkloadQuotaReservedReasonSimulationFailed indicates that quota reservation
+	// failed when running the scheduling simulation.
+	WorkloadQuotaReservedReasonSimulationFailed = "SchedulingSimulationFailed"
 
 	// WorkloadAdmittedReasonNoReservation indicates that the workload has no reservation.
 	WorkloadAdmittedReasonNoReservation = "NoReservation"
@@ -992,6 +1113,17 @@ const (
 	// WorkloadPodsReady means that at least `.spec.podSets[*].count` Pods are
 	// ready or have succeeded.
 	WorkloadPodsReady = "PodsReady"
+
+	// WorkloadPodsScheduled means that all the Pods required by the admission
+	// (`.status.admission.podSetAssignments[*].count`) have been scheduled or have
+	// succeeded. Scheduling observations require a positive waitForPodsReady.unscheduledTimeout
+	// and the WaitForPodsReadyUnscheduledTimeout feature gate. The possible reasons
+	// are "WaitForScheduling" (status False), "AllRequiredPodsScheduled" (status True)
+	// and "WaitForStart" (status False) when the tracker resets scheduling history.
+	// Once True, it stays True for that admission. Finish, eviction and quota release
+	// do not directly reset it. With tracking enabled, the tracker resets only a True
+	// condition when it observes an unfinished, non-admitted Workload.
+	WorkloadPodsScheduled = "PodsScheduled"
 
 	// WorkloadEvicted means that the Workload was evicted. The possible reasons
 	// for this condition are:
@@ -1021,6 +1153,22 @@ const (
 	// WorkloadWaitingForReplacementPods means that Kueue doesn't observe all
 	// the Pods declared for the group.
 	WorkloadWaitingForReplacementPods = "WaitingForReplacementPods"
+
+	// WorkloadPartiallyPreempted means that partial preemption has shrunk one of the
+	// Workload's PodSets to its target (the assignment's retainedCount). While it is
+	// True, Kueue evicts the PodSet's Pods above the target and the quota stays
+	// charged. Once no Pod above the target is left, Kueue releases the quota and
+	// sets this condition to False with reason QuotaReleased. The retainedCount field
+	// stays in place and has no further effect once the count equals it. This is an
+	// alpha condition set only with the PartialPreemption feature gate.
+	WorkloadPartiallyPreempted = "PartiallyPreempted"
+)
+
+// Reasons for the WorkloadPartiallyPreempted condition.
+const (
+	// WorkloadPartiallyPreemptedReasonQuotaReleased indicates that partial preemption
+	// released the shrunk PodSet's quota because no Pod above the target remains.
+	WorkloadPartiallyPreemptedReasonQuotaReleased string = "QuotaReleased"
 )
 
 // Reasons for the WorkloadPreemptionBlocked condition.
@@ -1047,6 +1195,11 @@ const (
 	// InCohortReclaimWhileBorrowingReason indicates the Workload was preempted
 	// due to reclamation within the cohort while borrowing.
 	InCohortReclaimWhileBorrowingReason string = "InCohortReclaimWhileBorrowing"
+
+	// ConfigurablePreemptionReason indicates the Workload was preempted due to
+	// the configured PreemptionConfig rules (alpha, requires the
+	// ConfigurablePreemptions feature gate).
+	ConfigurablePreemptionReason string = "ConfigurablePreemption"
 )
 
 const (
@@ -1135,6 +1288,14 @@ const (
 	// local queue was restarted after being stopped.
 	WorkloadLocalQueueRestarted = "LocalQueueRestarted"
 
+	// WorkloadDRAResourcesUnresolved indicates that the workload was not requeued
+	// because its DRA resources could not be resolved.
+	WorkloadDRAResourcesUnresolved = "DRAResourcesUnresolved"
+
+	// WorkloadDRAResourcesResolved indicates that the workload was requeued because
+	// its DRA resources were resolved after a previous inadmissible marking.
+	WorkloadDRAResourcesResolved = "DRAResourcesResolved"
+
 	// WorkloadRequeuingLimitExceeded indicates that the workload exceeded max number
 	// of re-queuing retries.
 	WorkloadRequeuingLimitExceeded = "RequeuingLimitExceeded"
@@ -1143,14 +1304,23 @@ const (
 	// maximum execution time.
 	WorkloadMaximumExecutionTimeExceeded = "MaximumExecutionTimeExceeded"
 
-	// WorkloadWaitForStart indicates the reason for PodsReady=False condition
-	// when the pods have not been ready since admission, or the workload is not admitted.
+	// WorkloadWaitForStart indicates PodsReady=False before readiness when no current
+	// PodsScheduled=False observation applies, or when the Workload is not admitted.
 	WorkloadWaitForStart = "WaitForStart"
 
 	// WorkloadWaitForRecovery indicates the reason for the PodsReady=False condition
 	// when the Pods were ready since the workload admission, but some pod has failed,
 	// and workload waits for recovering.
 	WorkloadWaitForRecovery = "WaitForRecovery"
+
+	// WorkloadWaitForScheduling indicates the reason for the PodsScheduled=False
+	// condition when at least one required Pod is not scheduled yet, and for the
+	// PodsReady=False condition while such a Workload has not been ready since its admission.
+	WorkloadWaitForScheduling = "WaitForScheduling"
+
+	// WorkloadAllRequiredPodsScheduled indicates the reason for the PodsScheduled=True
+	// condition when all the required Pods are scheduled or have succeeded.
+	WorkloadAllRequiredPodsScheduled = "AllRequiredPodsScheduled"
 
 	// WorkloadStarted indicates that all Pods are ready and the Workload has successfully started
 	WorkloadStarted = "Started"
@@ -1193,7 +1363,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="(has(oldSelf.status) && has(oldSelf.status.conditions) && oldSelf.status.conditions.exists(c, c.type == 'QuotaReserved' && c.status == 'True') && has(oldSelf.spec.priorityClassRef) && has(self.spec.priorityClassRef)) ? oldSelf.spec.priorityClassRef.kind == self.spec.priorityClassRef.kind : true",message="priorityClassRef.kind is immutable while workload quota reserved"
 // +kubebuilder:validation:XValidation:rule="(has(oldSelf.status) && has(oldSelf.status.conditions) && oldSelf.status.conditions.exists(c, c.type == 'QuotaReserved' && c.status == 'True') && has(oldSelf.spec.priorityClassRef) && has(self.spec.priorityClassRef) && self.spec.priorityClassRef.group == 'scheduling.k8s.io' && self.spec.priorityClassRef.kind == 'PriorityClass') ? oldSelf.spec.priorityClassRef.name == self.spec.priorityClassRef.name : true",message="priorityClassRef.name is immutable for scheduling.k8s.io/priorityclass while workload quota reserved"
 // +kubebuilder:validation:XValidation:rule="((has(oldSelf.status) && has(oldSelf.status.conditions) && oldSelf.status.conditions.exists(c, c.type == 'QuotaReserved' && c.status == 'True')) && (has(self.status) && has(self.status.conditions) && self.status.conditions.exists(c, c.type == 'QuotaReserved' && c.status == 'True'))) ? ((has(oldSelf.spec.queueName) == has(self.spec.queueName)) && (!has(oldSelf.spec.queueName) || oldSelf.spec.queueName == self.spec.queueName)) : true", message="queueName is immutable while workload quota reserved"
-// +kubebuilder:validation:XValidation:rule="((has(oldSelf.status) && has(oldSelf.status.conditions) && oldSelf.status.conditions.exists(c, c.type == 'Admitted' && c.status == 'True')) && (has(self.status) && has(self.status.conditions) && self.status.conditions.exists(c, c.type == 'Admitted' && c.status == 'True')))?((has(oldSelf.spec.maximumExecutionTimeSeconds)?oldSelf.spec.maximumExecutionTimeSeconds:0) ==  (has(self.spec.maximumExecutionTimeSeconds)?self.spec.maximumExecutionTimeSeconds:0)):true", message="maximumExecutionTimeSeconds is immutable while workload quota reserved"
+// +kubebuilder:validation:XValidation:rule="((has(oldSelf.status) && has(oldSelf.status.conditions) && oldSelf.status.conditions.exists(c, c.type == 'Admitted' && c.status == 'True')) && (has(self.status) && has(self.status.conditions) && self.status.conditions.exists(c, c.type == 'Admitted' && c.status == 'True')))?((has(oldSelf.spec.maximumExecutionTimeSeconds)?oldSelf.spec.maximumExecutionTimeSeconds:0) ==  (has(self.spec.maximumExecutionTimeSeconds)?self.spec.maximumExecutionTimeSeconds:0)):true", message="maximumExecutionTimeSeconds is immutable while the workload is admitted"
 type Workload struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata is the metadata of the Workload.
