@@ -29,6 +29,7 @@
 | CI Job PR | [openshift/release#89954](https://github.com/openshift/release/pull/89954) — periodic `test-e2e-upstream-olmv1-5-1` job |
 | OLMv1 Docs | [OLMv1 ClusterExtension documentation](https://docs.openshift.com/container-platform/latest/extensions/index.html) |
 | Migration CLI | [migrate-operators-v0-to-v1](https://docs.openshift.com/container-platform/latest/extensions/olmv1-migration.html) CLI tool |
+| Migration CLI Epic | [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) — Migration CLI tool tracking epic |
 | Bugs | None known at time of writing |
 
 ## Introduction
@@ -40,11 +41,11 @@ Starting with OpenShift 5.0, Operator Lifecycle Manager v1 (OLMv1) becomes the p
 
 Key behavioral differences from OLMv0 that require testing:
 
-1. **Namespace handling**: `spec.namespace` on `ClusterExtension` is required, immutable after creation, and the namespace must already exist. Without an explicit `spec.namespace`, OLMv1 defaults to `kueue-operator` instead of `openshift-kueue-operator`.
+1. **Namespace handling**: `spec.namespace` on `ClusterExtension` is immutable after creation. When `spec.namespace` is omitted, the namespace comes from bundle metadata (`openshift-kueue-operator`) and is OLM-managed — created, owned, and deleted on uninstall. When `spec.namespace` is explicitly set, the namespace must already exist.
 2. **Service account deprecation**: `spec.serviceAccount` is deprecated on OCP 5.0+; operator-controller now uses cluster-admin privileges directly.
-3. **Version resolution**: Without explicit `spec.source.catalog.version`, OLMv1 may resolve to an unexpected version (e.g., 1.3.1 instead of 1.5.1) depending on catalog content and constraint resolution.
+3. **Version resolution**: Without explicit `spec.source.catalog.version`, OLMv1 resolves to the highest allowed version from the catalog.
 4. **Install mode**: Only `AllNamespaces` install mode is supported; `SingleNamespace` mode has been removed in OCP 5.1.
-5. **Uninstall behavior**: Deleting the `ClusterExtension` removes the operator deployment and CRDs but leaves the namespace intact.
+5. **Uninstall behavior**: Deleting the `ClusterExtension` removes only OLM-owned objects: operator deployment, `kueues.kueue.openshift.io` CRD, and associated RBAC. Operand-created `kueue.x-k8s.io` CRDs remain. The namespace is removed if OLM-managed (i.e., created by OLM when `spec.namespace` was omitted); explicitly created namespaces are preserved.
 6. **Upgrade controls**: Version upgrades are controlled via `spec.source.catalog.version` patching with `upgradeConstraintPolicy` (`CatalogProvided` default or `SelfCertified`) and CRD upgrade safety enforcement (`spec.install.preflight.crdUpgradeSafety.enforcement`: `None` or `Strict`).
 7. **Migration path**: Existing OLMv0 installations must be migrated either manually (removing OLMv0 resources and creating OLMv1 equivalents) or via the `migrate-operators-v0-to-v1` CLI tool.
 
@@ -73,16 +74,17 @@ There are no upstream tests for OLMv1 lifecycle management. OLM is an OpenShift-
 
 | ID | Scenario | What It Validates |
 |----|----------|-------------------|
-| OLMV1-001 | Create ClusterCatalog with FBC image reference | ClusterCatalog reaches `Serving` status with `lastUnpacked` timestamp; catalog content is available for resolution |
+| OLMV1-001 | Create ClusterCatalog with FBC image reference (optional — built-in `openshift-redhat-operators` already serves the package) | ClusterCatalog reaches `Serving` status with `lastUnpacked` timestamp; if used alongside built-in catalog, pin resolution via `spec.source.catalog.selector.matchLabels` |
 | OLMV1-002 | Create ClusterExtension with explicit namespace and version | Kueue operator installs into the specified pre-existing namespace with the pinned version; ClusterExtension reaches `Installed` condition |
 | OLMV1-003 | Verify operator deployment and CRDs after OLMv1 install | Kueue operator pod is running, `Kueue` CRD is registered, and creating a `Kueue` CR (`metadata.name: cluster`) succeeds |
-| OLMV1-004 | Install without explicit `spec.namespace` defaults to `kueue-operator` | The operator is deployed to `kueue-operator` namespace (not `openshift-kueue-operator`), confirming the OLMv1 default behavior |
-| OLMV1-005 | Install without explicit `spec.source.catalog.version` resolves to a version | Without version pinning, OLMv1 resolves to a version based on catalog constraints; the resolved version may differ from the latest available |
+| OLMV1-004 | Install without explicit `spec.namespace` — OLM-managed namespace from bundle metadata | When `spec.namespace` is omitted, OLM creates `openshift-kueue-operator` from bundle metadata with `olm.operatorframework.io/owner-name` label; namespace is deleted on uninstall. Negative case: pre-existing namespace causes `ObjectCollision` |
+| OLMV1-005 | Install without explicit `spec.source.catalog.version` resolves to highest allowed version | Without version pinning, OLMv1 resolves to the highest allowed version from the catalog |
 | OLMV1-006 | Namespace immutability — patch `spec.namespace` is rejected | Attempting to change `spec.namespace` after creation returns an admission error, confirming the field is immutable |
 | OLMV1-007 | Namespace must pre-exist — install with non-existent namespace fails | ClusterExtension referencing a namespace that does not exist reports an error condition rather than creating the namespace |
 | OLMV1-008 | `spec.serviceAccount` deprecation on OCP 5.0+ | Installing without `spec.serviceAccount` succeeds (operator-controller uses cluster-admin); if specified, it is ignored or deprecated warning is emitted |
-| OLMV1-009 | Uninstall via `oc delete clusterextension` | Operator deployment, CRDs, and associated RBAC are removed; the target namespace is preserved |
-| OLMV1-010 | Reinstall after uninstall | After deleting and recreating the ClusterExtension (with the same or different version), the operator installs cleanly into the existing namespace |
+| OLMV1-009 | Uninstall via `oc delete clusterextension` with proper ordering | Proper uninstall order: workloads/queues → Kueue CR → ClusterExtension. Operator deployment, `kueues.kueue.openshift.io` CRD, and RBAC are removed; operand-created `kueue.x-k8s.io` CRDs remain. OLM-managed namespace is deleted |
+| OLMV1-009b | Delete ClusterExtension with Kueue CR present — stuck finalizer | Deleting ClusterExtension before cleaning up the CR causes a stuck finalizer; recovery procedure is to delete the blocking CR, then the ClusterExtension completes deletion |
+| OLMV1-010 | Reinstall after uninstall | After a clean OLMV1-009 uninstall, recreating the ClusterExtension installs cleanly. Note: if prior uninstall left residual objects, `ObjectCollision` may occur |
 
 #### Console Verification (Manual — TechPreview)
 
@@ -96,26 +98,26 @@ There are no upstream tests for OLMv1 lifecycle management. OLM is an OpenShift-
 
 | ID | Scenario | What It Validates |
 |----|----------|-------------------|
-| OLMV1-014 | Upgrade by patching `spec.source.catalog.version` | Patching the version triggers a rollout to the new version; ClusterExtension transitions through `Progressing` to `Installed` |
-| OLMV1-015 | Upgrade with `upgradeConstraintPolicy: CatalogProvided` (default) | Only upgrades allowed by the catalog's upgrade graph succeed; attempting to skip a required intermediate version is rejected |
-| OLMV1-016 | Upgrade with `upgradeConstraintPolicy: SelfCertified` | Any version transition is permitted regardless of catalog constraints; the operator upgrades even when skipping versions |
-| OLMV1-017 | CRD upgrade safety with `enforcement: Strict` | Upgrades that would remove or modify existing CRD fields are blocked when strict enforcement is enabled |
+| OLMV1-014 | In-graph upgrade by patching `spec.source.catalog.version` (1.3.1 → 1.3.2) | Patching the version within the same channel triggers a rollout; ClusterExtension transitions through `Progressing` to `Installed` with version 1.3.2 |
+| OLMV1-015 | Cross-channel upgrade rejected under `CatalogProvided` (1.3.x → 1.5.1) | Upgrade from 1.3.x to 1.5.1 is deterministically rejected under default `CatalogProvided` policy because channels are not connected; `Progressing` condition shows reason `Retrying` |
+| OLMV1-016 | Upgrade with `upgradeConstraintPolicy: SelfCertified` (1.3.2 → 1.5.1) | Cross-channel upgrade from 1.3.2 to 1.5.1 succeeds with `SelfCertified` policy, bypassing catalog upgrade constraints |
+| OLMV1-017 | CRD upgrade safety with `enforcement: Strict` | Real Kueue bundles do not trip Strict enforcement. Requires a crafted test bundle with backward-incompatible CRD changes; may be out of scope for initial testing |
 | OLMV1-018 | CRD upgrade safety with `enforcement: None` | CRD changes are applied without validation; potentially breaking CRD modifications proceed |
 | OLMV1-019 | Downgrade attempt is rejected | Attempting to patch to a lower version is rejected by the upgrade constraint policy (with `CatalogProvided`) |
-| OLMV1-020 | Post-upgrade operator functionality | After a successful version upgrade, the Kueue operator remains functional — existing `Kueue` CR is reconciled, pods are running, and workloads can be queued |
+| OLMV1-020 | Post-upgrade operator functionality | After a successful version upgrade, the Kueue operator remains functional — existing `Kueue` CR is reconciled, pods are running, concrete Job submission creates a Workload resource, and existing workloads are preserved |
 
 #### OLMv0 to OLMv1 Migration
 
 | ID | Scenario | What It Validates |
 |----|----------|-------------------|
-| OLMV1-021 | Manual migration: remove OLMv0 resources and create OLMv1 equivalents | Deleting Subscription, CSV, OperatorGroup, and CatalogSource, then creating ClusterCatalog + ClusterExtension results in a working OLMv1-managed operator |
-| OLMV1-022 | Manual migration preserves operator data | After manual migration, existing `Kueue` CR, ClusterQueues, LocalQueues, and workload state are preserved |
-| OLMV1-023 | CLI tool `migrate-operators-v0-to-v1 check` | The `check` subcommand identifies OLMv0-installed operators eligible for migration and reports their current state |
-| OLMV1-024 | CLI tool `migrate-operators-v0-to-v1 convert` | The `convert` subcommand migrates the Kueue operator from OLMv0 to OLMv1, creating ClusterCatalog and ClusterExtension while removing OLMv0 resources |
-| OLMV1-025 | CLI tool `migrate-operators-v0-to-v1 rollback` | The `rollback` subcommand reverts a migration in progress, restoring OLMv0 resources |
-| OLMV1-026 | CLI tool `migrate-operators-v0-to-v1 cleanup` | The `cleanup` subcommand removes residual OLMv0 artifacts after a successful migration |
-| OLMV1-027 | Migration preserves `AllNamespaces` install mode | Post-migration, the operator remains configured for `AllNamespaces` install mode (the only mode supported in OCP 5.1) |
-| OLMV1-028 | Migration from OLMv0 with custom namespace | If the OLMv0 install used a non-default namespace, migration correctly maps the namespace to the ClusterExtension `spec.namespace` |
+| OLMV1-021 | Manual migration: back up CR, remove OLMv0 resources, create ClusterExtension, resolve collisions | Back up and delete Kueue CR while OLMv0 operator runs, delete Subscription/CSV/OperatorGroup (NOT CatalogSource), create ClusterExtension, delete colliding objects from ClusterObjectSet status, wait for Installed, restore Kueue CR |
+| OLMV1-022 | Manual migration preserves operator data | After manual migration, Kueue CR config survives only through backup/restore. ClusterQueues, LocalQueues, and workloads survive untouched |
+| OLMV1-023 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 check` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
+| OLMV1-024 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 convert` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
+| OLMV1-025 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 rollback` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
+| OLMV1-026 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 cleanup` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
+| OLMV1-027 | Migration preserves `AllNamespaces` install mode | Post-migration, no OperatorGroup exists and no `olm.targetNamespaces` annotation is present, confirming cluster-wide scope (the only mode supported in OCP 5.1) |
+| OLMV1-028 | Migration from OLMv0 with custom namespace | Record the OLMv0 namespace (via `operators.coreos.com/kueue-operator.<ns>` label) BEFORE deleting the Subscription; post-migration ClusterExtension `spec.namespace` matches the original |
 
 ## Out of Scope
 
@@ -169,6 +171,11 @@ oc get featuregate cluster -o jsonpath='{.spec.featureSet}'
 
 #### OLMV1-001: Create ClusterCatalog
 
+> **Note:** The built-in `openshift-redhat-operators` ClusterCatalog already serves the
+> `kueue-operator` package. Creating a custom catalog is optional and only needed to test
+> catalog creation itself. If both catalogs exist, pin resolution in ClusterExtensions
+> using `spec.source.catalog.selector.matchLabels: {olm.operatorframework.io/metadata.name: kueue-catalog}`.
+
 ```bash
 # Create the ClusterCatalog pointing to the Kueue FBC image
 oc apply -f - <<EOF
@@ -190,6 +197,10 @@ oc get clustercatalog kueue-catalog -o jsonpath='{.status.conditions[?(@.type=="
 
 oc get clustercatalog kueue-catalog -o jsonpath='{.status.lastUnpacked}'
 # Expected: a valid timestamp
+
+# Clean up the custom catalog to avoid resolution ambiguity in subsequent tests
+# (subsequent tests use the built-in openshift-redhat-operators catalog)
+oc delete clustercatalog kueue-catalog
 ```
 
 #### OLMV1-002: Create namespace and install with explicit version
@@ -207,8 +218,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -231,19 +243,25 @@ oc get clusterextension kueue-operator \
 
 ```bash
 # Check operator pod is running
-oc get pods -n openshift-kueue-operator -l app=kueue-operator
-# Expected: 1/1 Running
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: 2/2 Running
 
 # Check CRD is registered
-oc get crd kueues.operator.kueue.x-k8s.io
+oc get crd kueues.kueue.openshift.io
 # Expected: CRD exists with Established condition
 
 # Create a Kueue CR
 oc apply -f - <<EOF
-apiVersion: operator.kueue.x-k8s.io/v1
+apiVersion: kueue.openshift.io/v1
 kind: Kueue
 metadata:
   name: cluster
+spec:
+  managementState: Managed
+  config:
+    integrations:
+      frameworks:
+        - BatchJob
 EOF
 
 # Verify the Kueue CR is reconciled
@@ -251,14 +269,15 @@ oc get kueue cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].st
 # Expected: True
 ```
 
-#### OLMV1-004: Install without explicit namespace
+#### OLMV1-004: Install without explicit namespace (OLM-managed namespace)
 
 ```bash
-# Clean up previous install
+# Precondition: openshift-kueue-operator namespace must NOT exist
+oc delete namespace openshift-kueue-operator --ignore-not-found
 oc delete clusterextension kueue-operator --ignore-not-found
-oc delete kueue cluster --ignore-not-found
 
 # Create ClusterExtension without spec.namespace
+# OLM will create the namespace from bundle metadata (openshift-kueue-operator)
 oc apply -f - <<EOF
 apiVersion: olm.operatorframework.io/v1
 kind: ClusterExtension
@@ -266,8 +285,9 @@ metadata:
   name: kueue-operator-default-ns
 spec:
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -275,12 +295,60 @@ spec:
         enforcement: None
 EOF
 
-# Verify the operator deployed to the default namespace
-oc get pods -n kueue-operator -l app=kueue-operator
-# Expected: Pod running in kueue-operator (NOT openshift-kueue-operator)
+oc wait clusterextension kueue-operator-default-ns \
+  --for=condition=Installed --timeout=300s
+
+# Verify OLM created the namespace from bundle metadata
+oc get namespace openshift-kueue-operator
+# Expected: Namespace exists (created by OLM, NOT manually)
+
+# Verify the OLM-managed label is present
+oc get namespace openshift-kueue-operator \
+  -o jsonpath='{.metadata.labels.olm\.operatorframework\.io/owner-name}'
+# Expected: kueue-operator-default-ns (the ClusterExtension name)
+
+# Verify operator pods are running (expect 2/2)
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: 2/2 Running
+
+# Verify namespace is DELETED on uninstall (OLM-managed namespace)
+oc delete clusterextension kueue-operator-default-ns
+oc get namespace openshift-kueue-operator
+# Expected: Not found (OLM-managed namespace is deleted on uninstall)
+```
+
+**Negative case: Pre-existing namespace causes ObjectCollision**
+
+```bash
+# Create the namespace before the ClusterExtension
+oc create namespace openshift-kueue-operator
+
+# Create ClusterExtension without spec.namespace
+oc apply -f - <<EOF
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: kueue-operator-collision
+spec:
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: kueue-operator
+      version: "1.5.1"
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
+EOF
+
+# Expected: ObjectCollision — OLM cannot take ownership of a pre-existing namespace
+oc get clusterextension kueue-operator-collision \
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
+# Expected: reason=Retrying, message indicates ObjectCollision
 
 # Clean up
-oc delete clusterextension kueue-operator-default-ns
+oc delete clusterextension kueue-operator-collision --ignore-not-found
+oc delete namespace openshift-kueue-operator --ignore-not-found
 ```
 
 #### OLMV1-005: Install without explicit version
@@ -295,19 +363,19 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
   install:
     preflight:
       crdUpgradeSafety:
         enforcement: None
 EOF
 
-# Check the resolved version — may not be the latest
+# Check the resolved version
 oc get clusterextension kueue-operator-no-version \
   -o jsonpath='{.status.install.bundle.version}'
-# Note: Without explicit version, OLMv1 may resolve to 1.3.1 instead of 1.5.1
-# depending on catalog upgrade constraints
+# Note: Without explicit version, OLMv1 resolves to the highest allowed version
 
 # Clean up
 oc delete clusterextension kueue-operator-no-version
@@ -325,8 +393,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -358,8 +427,9 @@ metadata:
 spec:
   namespace: this-namespace-does-not-exist
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -367,10 +437,10 @@ spec:
         enforcement: None
 EOF
 
-# Check for error condition
+# Check for error condition on the Progressing condition
 oc get clusterextension kueue-operator-bad-ns \
-  -o jsonpath='{.status.conditions[?(@.type=="Installed")].message}'
-# Expected: Error indicating namespace does not exist
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
+# Expected: reason=Retrying, message indicates namespace does not exist
 
 # Clean up
 oc delete clusterextension kueue-operator-bad-ns
@@ -388,8 +458,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -401,17 +472,19 @@ oc wait clusterextension kueue-operator-no-sa \
   --for=condition=Installed --timeout=300s
 
 # Verify operator installed successfully without serviceAccount
-oc get pods -n openshift-kueue-operator -l app=kueue-operator
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
 # Expected: Running — operator-controller uses cluster-admin
 
 # Clean up
 oc delete clusterextension kueue-operator-no-sa
 ```
 
-#### OLMV1-009: Uninstall
+#### OLMV1-009: Uninstall (proper ordering)
 
 ```bash
 # Install the operator first
+oc create namespace openshift-kueue-operator --dry-run=client -o yaml | oc apply -f -
+
 oc apply -f - <<EOF
 apiVersion: olm.operatorframework.io/v1
 kind: ClusterExtension
@@ -420,8 +493,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -432,22 +506,121 @@ EOF
 oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 
-# Delete the ClusterExtension
+# Create a Kueue CR and verify it's reconciled
+oc apply -f - <<EOF
+apiVersion: kueue.openshift.io/v1
+kind: Kueue
+metadata:
+  name: cluster
+spec:
+  managementState: Managed
+  config:
+    integrations:
+      frameworks:
+        - BatchJob
+EOF
+
+oc wait kueue cluster --for=condition=Available --timeout=120s
+
+# Step 1: Delete workloads and queues first
+oc delete workloads.kueue.x-k8s.io --all --all-namespaces --ignore-not-found
+oc delete localqueues --all --all-namespaces --ignore-not-found
+oc delete clusterqueues --all --ignore-not-found
+
+# Step 2: Delete the Kueue CR
+oc delete kueue cluster
+
+# Step 3: Delete the ClusterExtension
 oc delete clusterextension kueue-operator
 
-# Verify operator resources are removed
-oc get pods -n openshift-kueue-operator -l app=kueue-operator
+# Verify OLM-owned resources are removed
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
 # Expected: No resources found
 
-oc get crd kueues.operator.kueue.x-k8s.io
-# Expected: Not found (CRDs are removed)
+# kueues.kueue.openshift.io CRD is removed (OLM-owned)
+oc get crd kueues.kueue.openshift.io
+# Expected: Not found
 
-# Verify namespace is preserved
+# Operand-created kueue.x-k8s.io CRDs REMAIN
+oc get crd clusterqueues.kueue.x-k8s.io
+# Expected: CRD still exists (not OLM-owned)
+
+# Namespace behavior depends on how it was created:
+# - If explicitly created (spec.namespace was set): namespace is preserved
+# - If OLM-managed (spec.namespace was omitted): namespace is deleted
 oc get namespace openshift-kueue-operator
-# Expected: Namespace still exists
+# Expected: Namespace still exists (we explicitly created it in this test)
+```
+
+#### OLMV1-009b: Delete ClusterExtension with CR present — stuck finalizer
+
+```bash
+# Install the operator
+oc create namespace openshift-kueue-operator --dry-run=client -o yaml | oc apply -f -
+
+oc apply -f - <<EOF
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: kueue-operator
+spec:
+  namespace: openshift-kueue-operator
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: kueue-operator
+      version: "1.5.1"
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
+EOF
+
+oc wait clusterextension kueue-operator \
+  --for=condition=Installed --timeout=300s
+
+# Create a Kueue CR
+oc apply -f - <<EOF
+apiVersion: kueue.openshift.io/v1
+kind: Kueue
+metadata:
+  name: cluster
+spec:
+  managementState: Managed
+  config:
+    integrations:
+      frameworks:
+        - BatchJob
+EOF
+
+oc wait kueue cluster --for=condition=Available --timeout=120s
+
+# Delete ClusterExtension WITHOUT deleting the CR first (incorrect order)
+oc delete clusterextension kueue-operator --timeout=30s || true
+
+# Expected: ClusterExtension deletion is stuck due to finalizer
+oc get clusterextension kueue-operator \
+  -o jsonpath='{.metadata.deletionTimestamp}'
+# Expected: Deletion timestamp is set (resource is being deleted but stuck)
+
+# Recovery: delete the blocking CR
+oc delete kueue cluster --ignore-not-found
+oc delete workloads.kueue.x-k8s.io --all --all-namespaces --ignore-not-found
+
+# Wait for ClusterExtension deletion to complete
+oc wait clusterextension kueue-operator --for=delete --timeout=120s
+
+# Verify clean state
+oc get clusterextension kueue-operator
+# Expected: Not found (deletion completed after removing the blocking CR)
 ```
 
 #### OLMV1-010: Reinstall after uninstall
+
+> **Note:** This test depends on a clean OLMV1-009 uninstall. If the previous uninstall
+> left residual objects (e.g., from an incomplete 009b scenario), reinstall may fail
+> with `ObjectCollision`. In that case, delete the colliding objects shown in the
+> ClusterObjectSet status before retrying.
 
 ```bash
 # Reinstall into the existing namespace (left over from OLMV1-009)
@@ -459,8 +632,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -471,12 +645,16 @@ EOF
 oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 
-# Verify clean reinstall
-oc get pods -n openshift-kueue-operator -l app=kueue-operator
-# Expected: 1/1 Running
+# Verify clean reinstall (expect 2/2)
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: 2/2 Running
 
-oc get crd kueues.operator.kueue.x-k8s.io
+oc get crd kueues.kueue.openshift.io
 # Expected: CRD re-registered
+
+# If ObjectCollision occurs, check ClusterObjectSet for colliding objects:
+# oc get clusterobjectset -l olm.operatorframework.io/owner-name=kueue-operator -o yaml
+# Delete the listed colliding objects, then wait for Installed condition
 
 # Clean up
 oc delete clusterextension kueue-operator
@@ -517,10 +695,10 @@ oc whoami --show-console
 #### OLMV1-013: ClusterCatalog visibility
 
 1. Navigate to the catalog list page in the console (if available under TechPreview)
-2. **Expected**: The `kueue-catalog` ClusterCatalog is listed with:
+2. **Expected**: The `openshift-redhat-operators` ClusterCatalog (built-in) is listed with:
    - `Serving` status = True
    - Image reference matching the configured `spec.source.image.ref`
-3. **Verify**: Status matches `oc get clustercatalog kueue-catalog -o yaml`
+3. **Verify**: Status matches `oc get clustercatalog openshift-redhat-operators -o yaml`
 
 ### Task 3: Upgrade Walkthrough (OLMV1-014 through OLMV1-020)
 
@@ -528,19 +706,8 @@ oc whoami --show-console
 
 ```bash
 # Install an older version of the operator to test upgrades
+# Uses the built-in openshift-redhat-operators catalog (no custom catalog needed)
 oc create namespace openshift-kueue-operator --dry-run=client -o yaml | oc apply -f -
-
-oc apply -f - <<EOF
-apiVersion: olm.operatorframework.io/v1
-kind: ClusterCatalog
-metadata:
-  name: kueue-catalog
-spec:
-  source:
-    type: Image
-    image:
-      ref: registry.redhat.io/redhat/redhat-operator-index:v5.1
-EOF
 
 oc apply -f - <<EOF
 apiVersion: olm.operatorframework.io/v1
@@ -550,8 +717,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.3.1"
   install:
     preflight:
@@ -563,13 +731,13 @@ oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 ```
 
-#### OLMV1-014: Upgrade by patching version
+#### OLMV1-014: In-graph upgrade by patching version (1.3.1 → 1.3.2)
 
 ```bash
-# Patch the version to trigger an upgrade
+# Patch the version to trigger an in-graph upgrade (same channel)
 oc patch clusterextension kueue-operator \
   --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.5.1"}}}}'
+  -p '{"spec":{"source":{"catalog":{"version":"1.3.2"}}}}'
 
 # Watch the upgrade progress
 oc get clusterextension kueue-operator -w
@@ -581,36 +749,40 @@ oc wait clusterextension kueue-operator \
 # Verify the new version
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
-# Expected: 1.5.1
+# Expected: 1.3.2 (in-graph upgrade succeeds under default CatalogProvided policy)
 ```
 
-#### OLMV1-015: Upgrade with CatalogProvided constraint policy (default)
+#### OLMV1-015: Cross-channel upgrade rejected under CatalogProvided (1.3.x → 1.5.1)
 
 ```bash
-# Reset to an older version
+# After OLMV1-014, the operator is at 1.3.2
+# Attempt cross-channel upgrade to 1.5.1 with CatalogProvided (default)
 oc patch clusterextension kueue-operator \
   --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.3.1","upgradeConstraintPolicy":"CatalogProvided"}}}}'
+  -p '{"spec":{"source":{"catalog":{"version":"1.5.1","upgradeConstraintPolicy":"CatalogProvided"}}}}'
 
-# CatalogProvided is the default — only upgrade paths defined in the
-# catalog's upgrade graph are allowed
-oc patch clusterextension kueue-operator \
-  --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.5.1"}}}}'
-
-# If the catalog defines a valid upgrade path from 1.3.1 -> 1.5.1:
-# Expected: Upgrade succeeds
-# If the catalog requires an intermediate version:
-# Expected: Error condition indicating the upgrade path is not allowed
-
+# Expected: Upgrade is deterministically rejected — channels are not connected
+# Check the Progressing condition for the rejection
 oc get clusterextension kueue-operator \
-  -o jsonpath='{.status.conditions[?(@.type=="Installed")].message}'
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
+# Expected: reason=Retrying, message indicates no valid upgrade path from 1.3.2 to 1.5.1
+
+# Verify the operator remains at the previous version
+oc get clusterextension kueue-operator \
+  -o jsonpath='{.status.install.bundle.version}'
+# Expected: 1.3.2 (unchanged — upgrade was rejected)
+
+# Reset the version back to 1.3.2 to clear the error state
+oc patch clusterextension kueue-operator \
+  --type=merge \
+  -p '{"spec":{"source":{"catalog":{"version":"1.3.2"}}}}'
 ```
 
-#### OLMV1-016: Upgrade with SelfCertified constraint policy
+#### OLMV1-016: Upgrade with SelfCertified constraint policy (1.3.2 → 1.5.1)
 
 ```bash
-# Set SelfCertified to allow any version transition
+# After OLMV1-015, operator is at 1.3.2
+# Set SelfCertified to allow cross-channel version transition
 oc patch clusterextension kueue-operator \
   --type=merge \
   -p '{"spec":{"source":{"catalog":{"upgradeConstraintPolicy":"SelfCertified","version":"1.5.1"}}}}'
@@ -618,7 +790,7 @@ oc patch clusterextension kueue-operator \
 oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 
-# Expected: Upgrade succeeds regardless of catalog-defined constraints
+# Expected: Cross-channel upgrade succeeds with SelfCertified (bypasses constraints)
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
 # Expected: 1.5.1
@@ -626,22 +798,33 @@ oc get clusterextension kueue-operator \
 
 #### OLMV1-017: CRD upgrade safety — Strict
 
+> **Note:** Real Kueue operator bundles do not contain backward-incompatible CRD changes
+> that would trip Strict enforcement. To fully validate this scenario, a crafted test
+> bundle with intentionally breaking CRD modifications (e.g., removing a field or
+> changing a field type) would need to be built and published to a test catalog.
+> This scenario may be out of scope for initial testing.
+
 ```bash
 # Set enforcement to Strict
 oc patch clusterextension kueue-operator \
   --type=merge \
   -p '{"spec":{"install":{"preflight":{"crdUpgradeSafety":{"enforcement":"Strict"}}}}}'
 
-# Attempt an upgrade that modifies CRD fields
+# With real Kueue bundles, Strict enforcement should not block the upgrade
+# because CRD changes between versions are backward-compatible
 oc patch clusterextension kueue-operator \
   --type=merge \
   -p '{"spec":{"source":{"catalog":{"version":"1.5.1"}}}}'
 
-# Expected: If the new version modifies existing CRD fields in a
-# backward-incompatible way, the upgrade is blocked with a
-# CRDUpgradeSafety condition explaining which fields failed validation
+oc wait clusterextension kueue-operator \
+  --for=condition=Installed --timeout=300s
+
+# Expected: Upgrade succeeds because real CRD changes are compatible
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.conditions}'
+# To test the blocking behavior, a crafted bundle with incompatible CRD
+# changes would need to be used. The expected behavior would be:
+# CRDUpgradeSafety condition explaining which fields failed validation
 ```
 
 #### OLMV1-018: CRD upgrade safety — None
@@ -668,15 +851,21 @@ oc get clusterextension kueue-operator \
 #### OLMV1-019: Downgrade attempt
 
 ```bash
-# Attempt to downgrade with CatalogProvided policy
+# Attempt to downgrade with CatalogProvided policy (from 1.5.1 back to 1.3.1)
 oc patch clusterextension kueue-operator \
   --type=merge \
   -p '{"spec":{"source":{"catalog":{"upgradeConstraintPolicy":"CatalogProvided","version":"1.3.1"}}}}'
 
 # Expected: Error — downgrades are not allowed by the catalog constraint policy
+# Check the Progressing condition for the rejection
 oc get clusterextension kueue-operator \
-  -o jsonpath='{.status.conditions[?(@.type=="Installed")].message}'
-# Expected: Message indicating the version transition is not permitted
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
+# Expected: reason=Retrying, message indicates the version transition is not permitted
+
+# Verify the operator remains at the current version
+oc get clusterextension kueue-operator \
+  -o jsonpath='{.status.install.bundle.version}'
+# Expected: 1.5.1 (unchanged — downgrade was rejected)
 ```
 
 #### OLMV1-020: Post-upgrade operator functionality
@@ -684,29 +873,105 @@ oc get clusterextension kueue-operator \
 ```bash
 # After a successful upgrade (from OLMV1-014 or OLMV1-016), verify functionality
 
-# Check operator pod is running with new version
-oc get pods -n openshift-kueue-operator -l app=kueue-operator -o wide
-# Expected: Running with updated image
+# Check operator pod is running with new version (expect 2/2)
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator -o wide
+# Expected: 2/2 Running with updated image
 
 # Create/verify Kueue CR
 oc apply -f - <<EOF
-apiVersion: operator.kueue.x-k8s.io/v1
+apiVersion: kueue.openshift.io/v1
 kind: Kueue
 metadata:
   name: cluster
+spec:
+  managementState: Managed
+  config:
+    integrations:
+      frameworks:
+        - BatchJob
 EOF
 
 oc get kueue cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'
 # Expected: True
 
 # Verify kueue-controller-manager is running
-oc get pods -n openshift-kueue-operator -l app=kueue-controller-manager
+oc get pods -n openshift-kueue-operator -l control-plane=controller-manager
 # Expected: Running
 
-# Verify workload queueing works
+# Verify workload queueing works — existing queues preserved
 oc get clusterqueues
 oc get localqueues --all-namespaces
 # Expected: Pre-existing queues are intact and operational
+
+# Submit a concrete Job and verify Workload resource is created
+oc create namespace test-post-upgrade --dry-run=client -o yaml | oc apply -f -
+oc apply -f - <<EOF
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: test-flavor
+EOF
+oc apply -f - <<EOF
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: test-cq
+spec:
+  resourceGroups:
+  - coveredResources: ["cpu", "memory"]
+    flavors:
+    - name: test-flavor
+      resources:
+      - name: cpu
+        nominalQuota: 1
+      - name: memory
+        nominalQuota: 1Gi
+EOF
+oc apply -f - <<EOF
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: test-lq
+  namespace: test-post-upgrade
+spec:
+  clusterQueue: test-cq
+EOF
+oc apply -f - <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-post-upgrade-job
+  namespace: test-post-upgrade
+  labels:
+    kueue.x-k8s.io/queue-name: test-lq
+spec:
+  template:
+    spec:
+      containers:
+      - name: test
+        image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+        command: ["sleep", "5"]
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+      restartPolicy: Never
+EOF
+
+# Verify a Workload resource was created for the Job
+oc get workloads.kueue.x-k8s.io -n test-post-upgrade
+# Expected: A workload corresponding to test-post-upgrade-job is listed
+
+# Verify existing workloads are preserved
+oc get workloads.kueue.x-k8s.io --all-namespaces
+# Expected: Pre-existing workloads retain their admission status
+
+# Clean up test resources
+oc delete job test-post-upgrade-job -n test-post-upgrade --ignore-not-found
+oc delete localqueue test-lq -n test-post-upgrade --ignore-not-found
+oc delete clusterqueue test-cq --ignore-not-found
+oc delete resourceflavor test-flavor --ignore-not-found
+oc delete namespace test-post-upgrade --ignore-not-found
 ```
 
 ### Task 4: OLMv0 to OLMv1 Migration Walkthrough (OLMV1-021 through OLMV1-028)
@@ -716,57 +981,57 @@ oc get localqueues --all-namespaces
 ```bash
 # Start with an OLMv0-installed Kueue operator
 # Verify OLMv0 resources exist
-oc get subscription -n openshift-kueue-operator cluster-kueue-operator
+oc get subscription -n openshift-kueue-operator kueue-operator
 oc get csv -n openshift-kueue-operator
 oc get operatorgroup -n openshift-kueue-operator
 oc get catalogsource -n openshift-marketplace
 
-# Create test workloads to verify preservation
+# Create a Kueue CR and test workloads to verify preservation
 oc apply -f - <<EOF
-apiVersion: operator.kueue.x-k8s.io/v1
+apiVersion: kueue.openshift.io/v1
 kind: Kueue
 metadata:
   name: cluster
+spec:
+  managementState: Managed
+  config:
+    integrations:
+      frameworks:
+        - BatchJob
 EOF
+
+oc wait kueue cluster --for=condition=Available --timeout=120s
 ```
 
 #### OLMV1-021: Manual migration
 
+> **Important:** Do NOT delete the `redhat-operators` CatalogSource. The built-in
+> `openshift-redhat-operators` ClusterCatalog already serves the package for OLMv1.
+
 ```bash
-# Step 1: Record the current operator version and namespace
-CURRENT_CSV=$(oc get subscription cluster-kueue-operator \
+# Step 1: Back up and delete the Kueue CR while the OLMv0 operator is still running
+oc get kueue cluster -o yaml > /tmp/kueue-cr-backup.yaml
+oc delete kueue cluster
+# Wait for the operand to be cleaned up by the still-running operator
+sleep 10
+
+# Step 2: Record the current CSV and delete OLMv0 resources
+CURRENT_CSV=$(oc get subscription kueue-operator \
   -n openshift-kueue-operator \
   -o jsonpath='{.status.currentCSV}')
 echo "Current CSV: $CURRENT_CSV"
 
-# Step 2: Delete OLMv0 resources (order matters)
-oc delete subscription cluster-kueue-operator -n openshift-kueue-operator
+oc delete subscription kueue-operator -n openshift-kueue-operator
 oc delete csv "$CURRENT_CSV" -n openshift-kueue-operator
 oc delete operatorgroup -n openshift-kueue-operator --all
 
 # Step 3: Wait for OLMv0 operator pods to terminate
 oc wait pod -n openshift-kueue-operator \
-  -l app=kueue-operator \
+  -l name=openshift-kueue-operator \
   --for=delete --timeout=120s
 
-# Step 4: Create OLMv1 ClusterCatalog
-oc apply -f - <<EOF
-apiVersion: olm.operatorframework.io/v1
-kind: ClusterCatalog
-metadata:
-  name: kueue-catalog
-spec:
-  source:
-    type: Image
-    image:
-      ref: registry.redhat.io/redhat/redhat-operator-index:v5.1
-EOF
-
-oc wait clustercatalog kueue-catalog \
-  --for=jsonpath='{.status.conditions[?(@.type=="Serving")].status}'=True \
-  --timeout=120s
-
-# Step 5: Create OLMv1 ClusterExtension
+# Step 4: Create OLMv1 ClusterExtension
+# (No custom catalog needed — uses built-in openshift-redhat-operators)
 oc apply -f - <<EOF
 apiVersion: olm.operatorframework.io/v1
 kind: ClusterExtension
@@ -775,8 +1040,9 @@ metadata:
 spec:
   namespace: openshift-kueue-operator
   source:
+    sourceType: Catalog
     catalog:
-      packageName: cluster-kueue-operator
+      packageName: kueue-operator
       version: "1.5.1"
   install:
     preflight:
@@ -784,16 +1050,30 @@ spec:
         enforcement: None
 EOF
 
+# Step 5: Check for ObjectCollision and resolve if needed
+# Wait briefly for the ClusterObjectSet to report status
+sleep 15
+oc get clusterextension kueue-operator \
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
+# If reason=Retrying with ObjectCollision, delete the colliding objects:
+# oc get clusterobjectset -l olm.operatorframework.io/owner-name=kueue-operator -o yaml
+# Delete each object listed as colliding, then wait for resolution
+
+# Step 6: Wait for Installed condition
 oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 
-# Step 6: Verify operator is running under OLMv1
+# Step 7: Restore the Kueue CR from backup
+oc apply -f /tmp/kueue-cr-backup.yaml
+oc wait kueue cluster --for=condition=Available --timeout=120s
+
+# Step 8: Verify operator is running under OLMv1
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
 # Expected: 1.5.1
 
-oc get pods -n openshift-kueue-operator -l app=kueue-operator
-# Expected: Running
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: 2/2 Running
 ```
 
 #### OLMV1-022: Manual migration preserves data
@@ -801,30 +1081,41 @@ oc get pods -n openshift-kueue-operator -l app=kueue-operator
 ```bash
 # After completing OLMV1-021, verify operator data is preserved
 
-# Check Kueue CR still exists and is reconciled
+# Kueue CR config survives only through backup/restore (from step 7 in OLMV1-021)
 oc get kueue cluster
 oc get kueue cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'
-# Expected: True
+# Expected: True (restored from backup)
 
-# Check ClusterQueues are preserved
+# Verify the restored CR has the correct spec
+oc get kueue cluster -o jsonpath='{.spec.managementState}'
+# Expected: Managed
+oc get kueue cluster -o jsonpath='{.spec.config.integrations.frameworks}'
+# Expected: ["BatchJob"]
+
+# ClusterQueues survive untouched (not removed during migration)
 oc get clusterqueues
 # Expected: Pre-existing ClusterQueues are listed
 
-# Check LocalQueues are preserved
+# LocalQueues survive untouched
 oc get localqueues --all-namespaces
 # Expected: Pre-existing LocalQueues are listed
 
-# Check workload state
-oc get workloads --all-namespaces
+# Workloads survive untouched
+oc get workloads.kueue.x-k8s.io --all-namespaces
 # Expected: Pre-existing workloads retain their admission status
 ```
 
 #### OLMV1-023: CLI tool — check
 
-```bash
-# Run the migration check command
-oc adm migrate-operators-v0-to-v1 check
+> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
+> These tests are blocked until the migration CLI tool ships.
+> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
 
+```bash
+# BLOCKED — tool not available in oc 5.1.0
+# When available, run:
+# oc adm migrate-operators-v0-to-v1 check
+#
 # Expected output: Lists OLMv0-installed operators and their migration eligibility
 # The Kueue operator should be listed as eligible for migration
 # Output includes: operator name, namespace, current version, install mode
@@ -832,59 +1123,51 @@ oc adm migrate-operators-v0-to-v1 check
 
 #### OLMV1-024: CLI tool — convert
 
-```bash
-# Run the migration conversion (from a fresh OLMv0 install)
-oc adm migrate-operators-v0-to-v1 convert \
-  --subscription-namespace=openshift-kueue-operator \
-  --subscription-name=cluster-kueue-operator
+> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
+> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
 
+```bash
+# BLOCKED — tool not available in oc 5.1.0
+# When available, run:
+# oc adm migrate-operators-v0-to-v1 convert \
+#   --subscription-namespace=openshift-kueue-operator \
+#   --subscription-name=kueue-operator
+#
 # Expected: The tool performs the following automatically:
 # 1. Creates a ClusterCatalog if one does not exist
 # 2. Creates a ClusterExtension for the operator
 # 3. Removes the OLMv0 Subscription and CSV
 # 4. Reports success with the new ClusterExtension name
-
-# Verify the result
-oc get clusterextension
-# Expected: kueue-operator ClusterExtension exists
-
-oc get subscription -n openshift-kueue-operator
-# Expected: No resources found (OLMv0 Subscription removed)
 ```
 
 #### OLMV1-025: CLI tool — rollback
 
+> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
+> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+
 ```bash
-# If the conversion encounters issues, rollback
-oc adm migrate-operators-v0-to-v1 rollback \
-  --subscription-namespace=openshift-kueue-operator \
-  --subscription-name=cluster-kueue-operator
-
+# BLOCKED — tool not available in oc 5.1.0
+# When available, run:
+# oc adm migrate-operators-v0-to-v1 rollback \
+#   --subscription-namespace=openshift-kueue-operator \
+#   --subscription-name=kueue-operator
+#
 # Expected: OLMv0 resources are restored
-oc get subscription -n openshift-kueue-operator cluster-kueue-operator
-# Expected: Subscription exists
-
-oc get clusterextension kueue-operator
-# Expected: Not found (OLMv1 resources removed)
-
-oc get pods -n openshift-kueue-operator -l app=kueue-operator
-# Expected: Running (OLMv0 operator restored)
 ```
 
 #### OLMV1-026: CLI tool — cleanup
 
+> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
+> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+
 ```bash
-# After a successful conversion (OLMV1-024), clean up residual OLMv0 artifacts
-oc adm migrate-operators-v0-to-v1 cleanup \
-  --subscription-namespace=openshift-kueue-operator \
-  --subscription-name=cluster-kueue-operator
-
+# BLOCKED — tool not available in oc 5.1.0
+# When available, run:
+# oc adm migrate-operators-v0-to-v1 cleanup \
+#   --subscription-namespace=openshift-kueue-operator \
+#   --subscription-name=kueue-operator
+#
 # Expected: Any remaining OLMv0 artifacts (OperatorGroup, old CSVs) are removed
-oc get operatorgroup -n openshift-kueue-operator
-# Expected: No resources found
-
-oc get csv -n openshift-kueue-operator
-# Expected: No resources found
 ```
 
 #### OLMV1-027: AllNamespaces install mode preservation
@@ -892,30 +1175,49 @@ oc get csv -n openshift-kueue-operator
 ```bash
 # After migration (OLMV1-021 or OLMV1-024), verify install mode
 
-# Check the ClusterExtension does not restrict to a single namespace
-oc get clusterextension kueue-operator -o yaml | grep -A5 installNamespace
-# Expected: No single-namespace restriction
+# Verify no OperatorGroup exists (OLMv1 does not use OperatorGroups)
+oc get operatorgroup -n openshift-kueue-operator
+# Expected: No resources found
 
-# Verify the operator watches all namespaces
-oc logs -n openshift-kueue-operator \
-  -l app=kueue-operator --tail=50 | grep -i "namespace"
-# Expected: Operator is configured for AllNamespaces mode
+# Verify no olm.targetNamespaces annotation is present on the operator deployment
+oc get deployment -n openshift-kueue-operator -o yaml | grep olm.targetNamespaces || echo "No olm.targetNamespaces annotation found"
+# Expected: No olm.targetNamespaces annotation found (confirms cluster-wide scope)
 
-# Create a LocalQueue in a different namespace to confirm
+# Create a ClusterQueue and LocalQueue in a different namespace to confirm
 oc create namespace test-olmv1-ns
 oc apply -f - <<EOF
-apiVersion: kueue.x-k8s.io/v1beta1
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: test-cq-allns
+spec:
+  resourceGroups:
+  - coveredResources: ["cpu", "memory"]
+    flavors:
+    - name: default-flavor
+      resources:
+      - name: cpu
+        nominalQuota: 1
+      - name: memory
+        nominalQuota: 1Gi
+EOF
+oc apply -f - <<EOF
+apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata:
   name: test-queue
   namespace: test-olmv1-ns
 spec:
-  clusterQueue: ""
+  clusterQueue: test-cq-allns
 EOF
 
 # Expected: LocalQueue is created successfully (operator watches all namespaces)
+oc get localqueue test-queue -n test-olmv1-ns -o jsonpath='{.status}'
+# Expected: status is populated (operator is reconciling across namespaces)
+
 # Clean up
 oc delete localqueue test-queue -n test-olmv1-ns
+oc delete clusterqueue test-cq-allns
 oc delete namespace test-olmv1-ns
 ```
 
@@ -925,20 +1227,25 @@ oc delete namespace test-olmv1-ns
 # If the OLMv0 install used a custom namespace, verify migration maps it correctly
 # This test assumes the OLMv0 operator was installed in a non-default namespace
 
-# Record the OLMv0 namespace
+# IMPORTANT: Record the OLMv0 namespace BEFORE deleting the Subscription
+# The label format is: operators.coreos.com/kueue-operator.<namespace>
 OLMV0_NS=$(oc get subscription -A \
-  -l operators.coreos.com/cluster-kueue-operator \
-  -o jsonpath='{.items[0].metadata.namespace}')
+  -o jsonpath='{range .items[?(@.spec.name=="kueue-operator")]}{.metadata.namespace}{end}')
 echo "OLMv0 namespace: $OLMV0_NS"
 
-# Perform migration (manual or CLI)
+# Verify the OLMv0 label exists on the namespace
+oc get namespace "$OLMV0_NS" --show-labels | grep "operators.coreos.com/kueue-operator"
+# Expected: Label operators.coreos.com/kueue-operator.$OLMV0_NS is present
+
+# Perform migration using OLMV1-021 procedure with the recorded namespace
+# (back up CR, delete OLMv0 resources, create ClusterExtension, resolve collisions)
 # The ClusterExtension spec.namespace should match the original namespace
 oc get clusterextension kueue-operator \
   -o jsonpath='{.spec.namespace}'
 # Expected: Matches $OLMV0_NS
 
-oc get pods -n "$OLMV0_NS" -l app=kueue-operator
-# Expected: Operator running in the original namespace
+oc get pods -n "$OLMV0_NS" -l name=openshift-kueue-operator
+# Expected: 2/2 Operator running in the original namespace
 ```
 
 ### Task 5: CI Automation Validation
@@ -950,22 +1257,23 @@ oc get pods -n "$OLMV0_NS" -l app=kueue-operator
 
 ## Pass/Fail Criteria
 
-- No critical or major defects remain open against OLMV1-001 through OLMV1-028
+- **All scoped scenarios (OLMV1-001 through OLMV1-028) must be executed and pass**, except those explicitly marked as BLOCKED (OLMV1-023 through OLMV1-026, pending migration CLI tool — [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693))
+- No critical or major defects remain open against any executed scenario
 - The periodic Prow job `test-e2e-upstream-olmv1-5-1` passes consistently, confirming OLMv1-installed operator functionality
-- Manual console verification (OLMV1-011 through OLMV1-013) confirms the TechPreview UI renders ClusterExtension and ClusterCatalog resources correctly
-- Upgrade scenarios (OLMV1-014 through OLMV1-020) demonstrate version transitions, constraint policies, and CRD safety enforcement work as designed
-- Migration scenarios (OLMV1-021 through OLMV1-028) confirm both manual and CLI-assisted migration paths preserve operator data and functionality
-- Uninstall (OLMV1-009) correctly removes operator resources while preserving the namespace
+- BLOCKED scenarios (OLMV1-023 through OLMV1-026) are unblocked and executed when the migration CLI tool ships
 
 ## Risks
 
 | Risk | Impact |
 |------|--------|
 | OLMv1 console UI is TechPreview and may change between OCP releases | Console verification tests (OLMV1-011 through OLMV1-013) may need updates as the UI evolves; test selectors and navigation paths may break |
-| `migrate-operators-v0-to-v1` CLI tool is new and may have undiscovered edge cases | Migration tests (OLMV1-023 through OLMV1-026) depend on CLI tool stability; rollback (OLMV1-025) behavior is critical for production safety |
+| `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0 | Migration tests (OLMV1-023 through OLMV1-026) are BLOCKED until the tool ships; tracking epic [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
 | Version resolution without explicit pinning is non-deterministic | OLMV1-005 may resolve to different versions depending on catalog content and timing, making reproducibility difficult |
 | Catalog FBC image availability for older versions | Upgrade tests (OLMV1-014 through OLMV1-016) require multiple operator versions available in the catalog; if older FBC images are pruned, upgrade path testing becomes limited |
 | OLMv1 API surface is evolving between OCP 5.0 and 5.1 | Field deprecations (e.g., `spec.serviceAccount`) and behavioral changes may require test plan updates for each OCP release |
 | Disconnected and Hypershift environments not covered in initial plan | These environments are deferred; if OLMv1 behavior differs in disconnected or HCP clusters, gaps will not be caught until follow-up testing |
 | `SingleNamespace` mode removal in OCP 5.1 | Operators previously installed with `SingleNamespace` mode must be migrated to `AllNamespaces`; this migration path is not separately tested |
 | `TechPreviewNoUpgrade` requirement for console testing | Clusters with TechPreview enabled cannot be upgraded, limiting the ability to test upgrade paths that span OCP versions |
+| Uninstall ordering and finalizers | Deleting the ClusterExtension before cleaning up the Kueue CR and workloads causes a stuck finalizer (OLMV1-009b); users must follow the correct uninstall order or perform recovery |
+| Migration adoption — ObjectCollision | During OLMv0→OLMv1 migration, pre-existing objects (CRDs, RBAC, namespace) may collide with OLMv1-managed objects, requiring manual deletion of colliding resources from ClusterObjectSet status |
+| OLM-managed namespace deleted on uninstall | When `spec.namespace` is omitted from the ClusterExtension, OLM owns the namespace and deletes it on uninstall, potentially removing user-created resources in that namespace |
