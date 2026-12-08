@@ -21,7 +21,7 @@ metadata:
   labels:
     operators.coreos.com/leader-worker-set.openshift-lws-operator: ''
 spec:
-  channel: stable-v1.0
+  channel: stable-v1.1
   name: leader-worker-set
   source: redhat-operators
   sourceNamespace: openshift-marketplace
