@@ -152,6 +152,9 @@ func buildWaitForPodsReady(gangSchedulingPolicy kueue.GangScheduling) *configapi
 			if bw.TimeoutSeconds > 0 {
 				w.Timeout = v1.Duration{Duration: time.Duration(bw.TimeoutSeconds) * time.Second}
 			}
+			if bw.MaxTimeoutOnWorkloadSeconds > 0 {
+				w.MaxTimeoutOnWorkload = &v1.Duration{Duration: time.Duration(bw.MaxTimeoutOnWorkloadSeconds) * time.Second}
+			}
 			if bw.RecoveryTimeoutSeconds != nil {
 				w.RecoveryTimeout = &v1.Duration{Duration: time.Duration(*bw.RecoveryTimeoutSeconds) * time.Second}
 			}
@@ -322,6 +325,12 @@ func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draC
 			enabled: slices.Contains(kueueCfg.Integrations.Frameworks, kueue.KueueIntegrationDisaggregatedSet),
 		},
 		{
+			// WorkloadLevelWaitForPodsReady is Alpha in Kueue and is needed to
+			// accept per-workload wait-for-pods-ready overrides.
+			name:    features.WorkloadLevelWaitForPodsReady,
+			enabled: kueueCfg.GangScheduling.Policy == kueue.GangSchedulingPolicyByWorkload,
+		},
+		{
 			// ShortWorkloadNames prevents workload names from exceeding the 63-char
 			// Kubernetes label-value limit in the MultiKueue external-frameworks adapter.
 			// See https://issues.redhat.com/browse/OCPBUGS-82009.
@@ -345,6 +354,11 @@ func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draC
 		for _, name := range draDefaultOnGates {
 			featureGates[string(name)] = false
 		}
+	}
+	if kueueCfg.GangScheduling.Policy == kueue.GangSchedulingPolicyNone {
+		// Keep previously ignored workload annotations from overriding the
+		// effectively disabled wait-for-pods-ready policy after an upgrade.
+		featureGates[string(features.WorkloadLevelWaitForPodsReady)] = false
 	}
 	if len(featureGates) == 0 {
 		return nil
