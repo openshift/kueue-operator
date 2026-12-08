@@ -30,6 +30,7 @@ import (
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,9 +65,10 @@ var _ = Describe("DisaggregatedSet", Label("disaggregatedset"), Ordered, func() 
 	BeforeAll(func(ctx context.Context) {
 		By("Checking that the DisaggregatedSet API is served")
 		crd, err := clients.APIExtClient.CustomResourceDefinitions().Get(ctx, disaggregatedSetCRDName, metav1.GetOptions{})
-		if err != nil {
+		if apierrors.IsNotFound(err) {
 			Skip("DisaggregatedSet CRD not found — skipping suite (install a LeaderWorkerSet that serves disaggregatedset.x-k8s.io/v1)")
 		}
+		Expect(err).NotTo(HaveOccurred())
 		if !slices.ContainsFunc(crd.Spec.Versions, func(v apiextensionsv1.CustomResourceDefinitionVersion) bool {
 			return v.Name == "v1" && v.Served
 		}) {
@@ -113,10 +115,12 @@ var _ = Describe("DisaggregatedSet", Label("disaggregatedset"), Ordered, func() 
 		})
 
 		AfterEach(func(ctx context.Context) {
-			if CurrentSpecReport().Failed() {
+			if ns != nil && CurrentSpecReport().Failed() {
 				dumpDisaggregatedSetDiagnostics(ctx, ns.Name, cqName)
 			}
-			deleteDisaggregatedSetsAndWait(ctx, ns.Name)
+			if ns != nil {
+				deleteDisaggregatedSetsAndWait(ctx, ns.Name)
+			}
 		})
 
 		// E1: Enablement — ConfigMap, webhooks, CR not degraded, fixture admitted.
@@ -653,7 +657,16 @@ var _ = Describe("DisaggregatedSet", Label("disaggregatedset"), Ordered, func() 
 		// Dump all diagnostics for the characterization record.
 		dumpDisaggregatedSetDiagnostics(ctx, ns.Name, cqName)
 
-		By("Cleaning up: deleting the DisaggregatedSet and re-enabling the integration")
+		By("Cleaning up: re-enabling the integration so the reconciler removes finalizers")
+		kueueRestore, err := clients.KueueClient.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		restoreConfig := kueueRestore.Spec.Config.DeepCopy()
+		if !slices.Contains(restoreConfig.Integrations.Frameworks, ssv1.KueueIntegrationDisaggregatedSet) {
+			restoreConfig.Integrations.Frameworks = append(restoreConfig.Integrations.Frameworks, ssv1.KueueIntegrationDisaggregatedSet)
+			applyKueueConfigAndWaitForRollout(ctx, *restoreConfig)
+		}
+
+		By("Deleting the DisaggregatedSet now that the integration is active")
 		deleteDisaggregatedSetsAndWait(ctx, ns.Name)
 	})
 })
