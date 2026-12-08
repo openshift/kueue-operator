@@ -26,10 +26,12 @@ import (
 	resourcev1 "k8s.io/api/resource/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/component-base/config/v1alpha1"
+	"k8s.io/component-base/featuregate"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	configapi "sigs.k8s.io/kueue/apis/config/v1beta2"
+	"sigs.k8s.io/kueue/pkg/features"
 
 	kueue "github.com/openshift/kueue-operator/pkg/apis/kueueoperator/v1"
 	"github.com/openshift/kueue-operator/pkg/util"
@@ -37,8 +39,8 @@ import (
 
 const controllerManagerConfigYaml = "controller_manager_config.yaml"
 
-func BuildConfigMap(namespace string, kueueCfg kueue.KueueConfiguration, gvrToKind map[string]string, draConsumableCapacityEnabled bool, tlsOpts *configapi.TLSOptions) (*corev1.ConfigMap, error) {
-	config, err := defaultKueueConfigurationTemplate(namespace, kueueCfg, gvrToKind, draConsumableCapacityEnabled, tlsOpts)
+func BuildConfigMap(namespace string, kueueCfg kueue.KueueConfiguration, gvrToKind map[string]string, draAPIsAvailable, draConsumableCapacityEnabled bool, tlsOpts *configapi.TLSOptions) (*corev1.ConfigMap, error) {
+	config, err := defaultKueueConfigurationTemplate(namespace, kueueCfg, gvrToKind, draAPIsAvailable, draConsumableCapacityEnabled, tlsOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +209,16 @@ func buildFairSharing(preemption kueue.Preemption) *configapi.FairSharing {
 	}
 }
 
-func buildResources(resources kueue.Resources, draConsumableCapacityEnabled bool) *configapi.Resources {
+func buildResources(resources kueue.Resources, draAPIsAvailable, draConsumableCapacityEnabled bool) *configapi.Resources {
+	// The DRA GA API (resource.k8s.io/v1 DeviceClass) is required for the operand
+	// to process deviceClassMappings. When it is not served on the cluster
+	// (e.g. OCP < 4.21), drop the mappings entirely so the
+	// rendered configuration does not reference device sources whose feature
+	// gates are disabled , which the operand would reject
+	// during configuration validation.
+	if !draAPIsAvailable {
+		return nil
+	}
 	if len(resources.DeviceClassMappings) == 0 {
 		return nil
 	}
@@ -270,30 +281,42 @@ func buildResources(resources kueue.Resources, draConsumableCapacityEnabled bool
 	}
 }
 
-func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draConsumableCapacityEnabled bool) map[string]bool {
+// draDefaultOnGates are the Kueue DRA integration feature gates that are enabled
+// by default in the operand (Kueue 0.19+ for the base/extended/partitionable gates,
+// 0.21+ for consumable-capacity and prioritized-list). They all depend on
+// KueueDRAIntegration, so they must be disabled together: enabling a sub-gate while
+// the parent is disabled fails the operand's configuration validation.
+var draDefaultOnGates = []featuregate.Feature{
+	features.KueueDRAIntegration,
+	features.KueueDRAIntegrationExtendedResource,
+	features.KueueDRAIntegrationPartitionableDevices,
+	features.KueueDRAIntegrationConsumableCapacity,
+}
+
+func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draConsumableCapacityEnabled bool) map[string]bool {
 	gates := []struct {
-		name    string
+		name    featuregate.Feature
 		enabled bool
 	}{
 		{
 			// KueueDRAIntegration, KueueDRAIntegrationExtendedResource, and
 			// KueueDRAIntegrationPartitionableDevices are enabled by default in Kueue 0.19+.
 			// Enable when consumable-capacity DRA is configured.
-			name:    "KueueDRAIntegrationConsumableCapacity",
+			name:    features.KueueDRAIntegrationConsumableCapacity,
 			enabled: draConsumableCapacityEnabled && util.HasSourceOfType(kueueCfg.Resources, kueue.DeviceClassSourceTypeCapacity),
 		},
 		{
 			// SparkApplicationIntegration is Alpha in Kueue, so we explicitly enable it
 			// when SparkApplication is in the frameworks list. Once it graduates to Beta in upstream
 			// Kueue, it will be enabled by default and this explicit enablement won't be necessary.
-			name:    "SparkApplicationIntegration",
+			name:    features.SparkApplicationIntegration,
 			enabled: slices.Contains(kueueCfg.Integrations.Frameworks, kueue.KueueIntegrationSparkApplication),
 		},
 		{
 			// ShortWorkloadNames prevents workload names from exceeding the 63-char
 			// Kubernetes label-value limit in the MultiKueue external-frameworks adapter.
 			// See https://issues.redhat.com/browse/OCPBUGS-82009.
-			name: "ShortWorkloadNames",
+			name: features.ShortWorkloadNames,
 			enabled: len(kueueCfg.Integrations.ExternalFrameworks) > 0 ||
 				(kueueCfg.MultiKueue != nil && len(kueueCfg.MultiKueue.ExternalFrameworks) > 0),
 		},
@@ -306,7 +329,16 @@ func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draConsumableCapacityE
 	featureGates := map[string]bool{}
 	for _, g := range gates {
 		if g.enabled {
-			featureGates[g.name] = true
+			featureGates[string(g.name)] = true
+		}
+	}
+	// When the DRA GA API (resource.k8s.io/v1 DeviceClass) is not served on the
+	// cluster, explicitly disable the default-on DRA integration gates. Otherwise
+	// the operand registers a watch on resource.k8s.io/v1 DeviceClass that never
+	// syncs, crash-looping the kueue-controller-manager (e.g. OCP < 4.21).
+	if !draAPIsAvailable {
+		for _, name := range draDefaultOnGates {
+			featureGates[string(name)] = false
 		}
 	}
 	if len(featureGates) == 0 {
@@ -361,7 +393,7 @@ func buildAdmissionFairSharing(admissionFairSharing kueue.AdmissionFairSharing) 
 	return result, nil
 }
 
-func defaultKueueConfigurationTemplate(namespace string, kueueCfg kueue.KueueConfiguration, gvrToKind map[string]string, draConsumableCapacityEnabled bool, tlsOpts *configapi.TLSOptions) (*configapi.Configuration, error) {
+func defaultKueueConfigurationTemplate(namespace string, kueueCfg kueue.KueueConfiguration, gvrToKind map[string]string, draAPIsAvailable, draConsumableCapacityEnabled bool, tlsOpts *configapi.TLSOptions) (*configapi.Configuration, error) {
 	admissionFairSharing, err := buildAdmissionFairSharing(kueueCfg.AdmissionFairSharing)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build admission fair sharing: %w", err)
@@ -418,8 +450,8 @@ func defaultKueueConfigurationTemplate(namespace string, kueueCfg kueue.KueueCon
 		ManageJobsWithoutQueueName: buildManagedJobsWithoutQueueName(kueueCfg.WorkloadManagement),
 		WaitForPodsReady:           buildWaitForPodsReady(kueueCfg.GangScheduling),
 		FairSharing:                buildFairSharing(kueueCfg.Preemption),
-		Resources:                  buildResources(kueueCfg.Resources, draConsumableCapacityEnabled),
-		FeatureGates:               buildFeatureGates(kueueCfg, draConsumableCapacityEnabled),
+		Resources:                  buildResources(kueueCfg.Resources, draAPIsAvailable, draConsumableCapacityEnabled),
+		FeatureGates:               buildFeatureGates(kueueCfg, draAPIsAvailable, draConsumableCapacityEnabled),
 		MultiKueue:                 mapOperatorMultiKueueToKueue(kueueCfg.MultiKueue, gvrToKind),
 		AdmissionFairSharing:       admissionFairSharing,
 	}, nil

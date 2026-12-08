@@ -125,6 +125,8 @@ type TargetConfigReconciler struct {
 	openshiftConfigClient          configclient.Interface
 	configInformer                 dynamicinformer.DynamicSharedInformerFactory
 	isOpenShift                    bool
+	draAPIsAvailable               bool
+	draAPIsAvailabilityObserved    bool
 	draPartitionableDevicesEnabled bool
 	draConsumableCapacityEnabled   bool
 }
@@ -339,9 +341,48 @@ func (c *TargetConfigReconciler) sync(ctx context.Context, syncCtx factory.SyncC
 			}
 		}
 	}
+
+	// Handle deletion before the DRA availability guard below. Cleanup and finalizer
+	// removal must not be blocked by a failed DRA discovery check, which can happen
+	// right after an operator restart before availability has been confirmed; otherwise
+	// a terminating Kueue instance would stay in place while discovery keeps failing.
+	if kueue.DeletionTimestamp != nil {
+		klog.Infof("Kueue instance %s is being deleted. Initiating cleanup...", kueue.Name)
+
+		cleanupResources := []func(context.Context) error{
+			c.cleanUpWebhooks,
+			c.cleanUpCertificatesAndIssuers,
+			c.cleanUpClusterRoles,
+			c.cleanUpClusterRoleBindings,
+			c.cleanUpResources,
+		}
+
+		for _, step := range cleanupResources {
+			if err := step(ctx); err != nil {
+				return err
+			}
+		}
+
+		klog.Info("Finished cleanup. Proceeding with finalizer removal.")
+
+		if err := c.removeFinalizerFromKueueInstance(ctx, kueue); err != nil {
+			klog.Errorf("Failed to remove finalizer from Kueue instance %s: %v", kueue.Name, err)
+		} else {
+			klog.Infof("Finalizer successfully removed from Kueue instance %s", kueue.Name)
+		}
+
+		return nil
+	}
+
 	// Check DRA API availability (resource.k8s.io/v1).
 	// DRA is GA in Kubernetes 1.34+ (OCP 4.21+).
-	draAPIsAvailable := false
+	//
+	// Availability must be confirmed before it drives the rendered ConfigMap.
+	// isResourceRegistered distinguishes a definitive answer from an inconclusive
+	// discovery failure. Only a definitive answer updates the cached availability. On a
+	// transient failure we keep the last confirmed value; if availability has never
+	// been confirmed we requeue instead of rendering a ConfigMap that disables DRA on
+	// an unverified absence.
 	found, err = isResourceRegistered(c.discoveryClient, schema.GroupVersionKind{
 		Group:   "resource.k8s.io",
 		Version: "v1",
@@ -349,14 +390,22 @@ func (c *TargetConfigReconciler) sync(ctx context.Context, syncCtx factory.SyncC
 	})
 	if err != nil {
 		klog.Errorf("unable to check if DRA APIs are available: %v", err)
-	} else if found {
-		draAPIsAvailable = true
+		if !c.draAPIsAvailabilityObserved {
+			return fmt.Errorf("cannot determine DRA (resource.k8s.io/v1) API availability, requeuing: %w", err)
+		}
+		// Transient discovery failure: keep the last confirmed availability.
+	} else {
+		c.draAPIsAvailable = found
+		c.draAPIsAvailabilityObserved = true
 	}
+	draAPIsAvailable := c.draAPIsAvailable
 
 	// KueueDRAIntegration is Beta in Kueue 0.18+ and enabled by default.
-	// DRA requires resource.k8s.io/v1 APIs (OCP 4.21+). On older clusters,
-	// deviceClassMappings are preserved in the configmap but won't take effect
-	// until the cluster is upgraded and the DRA APIs become available.
+	// DRA requires resource.k8s.io/v1 APIs (OCP 4.21+). On older clusters the DRA
+	// integration feature gates are disabled and deviceClassMappings are dropped from
+	// the rendered configmap so the operand does not crash-loop watching resource.k8s.io/v1
+	// DeviceClass. The mappings remain in the Kueue CR spec and are rendered once the cluster
+	// is upgraded and the DRA APIs become available.
 	if len(kueue.Spec.Config.Resources.DeviceClassMappings) > 0 && !draAPIsAvailable {
 		klog.Warningf("DRA APIs (resource.k8s.io/v1) not available on this cluster. DRA requires Kubernetes 1.34+ (OCP 4.21+)")
 		c.eventRecorder.Eventf("DRAUnsupported", "DRA APIs not available, deviceClassMappings will not take effect until the cluster is upgraded")
@@ -429,34 +478,6 @@ func (c *TargetConfigReconciler) sync(ctx context.Context, syncCtx factory.SyncC
 
 	specAnnotations := map[string]string{
 		"kueueoperator.kueue.openshift.io/cluster": strconv.FormatInt(kueue.Generation, 10),
-	}
-
-	if kueue.DeletionTimestamp != nil {
-		klog.Infof("Kueue instance %s is being deleted. Initiating cleanup...", kueue.Name)
-
-		cleanupResources := []func(context.Context) error{
-			c.cleanUpWebhooks,
-			c.cleanUpCertificatesAndIssuers,
-			c.cleanUpClusterRoles,
-			c.cleanUpClusterRoleBindings,
-			c.cleanUpResources,
-		}
-
-		for _, step := range cleanupResources {
-			if err := step(ctx); err != nil {
-				return err
-			}
-		}
-
-		klog.Info("Finished cleanup. Proceeding with finalizer removal.")
-
-		if err := c.removeFinalizerFromKueueInstance(ctx, kueue); err != nil {
-			klog.Errorf("Failed to remove finalizer from Kueue instance %s: %v", kueue.Name, err)
-		} else {
-			klog.Infof("Finalizer successfully removed from Kueue instance %s", kueue.Name)
-		}
-
-		return nil
 	}
 
 	issuer, _, err := c.manageIssuerCR(ctx, kueue)
@@ -1368,7 +1389,7 @@ func (c *TargetConfigReconciler) resolveGVRsToKinds(frameworks []kueuev1.Externa
 }
 
 func (c *TargetConfigReconciler) buildAndApplyConfigMap(ctx context.Context, oldCfgMap *v1.ConfigMap, kueueCfg kueuev1.KueueConfiguration, gvrToKind map[string]string, tlsOpts *kueueconfigapi.TLSOptions) (*v1.ConfigMap, bool, error) {
-	cfgMap, buildErr := configmap.BuildConfigMap(c.operatorNamespace, kueueCfg, gvrToKind, c.draConsumableCapacityEnabled, tlsOpts)
+	cfgMap, buildErr := configmap.BuildConfigMap(c.operatorNamespace, kueueCfg, gvrToKind, c.draAPIsAvailable, c.draConsumableCapacityEnabled, tlsOpts)
 	if buildErr != nil {
 		klog.Errorf("Cannot build configmap %s for kueue", c.operatorNamespace)
 		return nil, false, buildErr
