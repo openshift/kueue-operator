@@ -145,12 +145,12 @@ function restore_kueue_for_folder() {
     dra/counter)
       echo "Removing counter sources from Kueue CR..."
       $OC patch kueue.kueue.openshift.io/cluster --type=merge -p \
-        '{"spec":{"config":{"resources":{"deviceClassMappings":[{"name":"gpu","deviceClassNames":["gpu.example.com"]},{"name":"gpu-late-dc","deviceClassNames":["gpu-late-dc.example.com"]}]}}}}'
+        '{"spec":{"config":{"resources":{"deviceClassMappings":[{"name":"gpu","deviceClassNames":["gpu.example.com","gpu-fallback.example.com"]},{"name":"gpu-late-dc","deviceClassNames":["gpu-late-dc.example.com"]}]}}}}'
       ;;
     dra/capacity)
       echo "Removing capacity sources from Kueue CR..."
       $OC patch kueue.kueue.openshift.io/cluster --type=merge -p \
-        '{"spec":{"config":{"resources":{"deviceClassMappings":[{"name":"gpu","deviceClassNames":["gpu.example.com"]},{"name":"gpu-late-dc","deviceClassNames":["gpu-late-dc.example.com"]}]}}}}'
+        '{"spec":{"config":{"resources":{"deviceClassMappings":[{"name":"gpu","deviceClassNames":["gpu.example.com","gpu-fallback.example.com"]},{"name":"gpu-late-dc","deviceClassNames":["gpu-late-dc.example.com"]}]}}}}'
       ;;
   esac
 }
