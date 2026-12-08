@@ -130,8 +130,8 @@ function configure_kueue_for_folder() {
         echo "Enabling DisaggregatedSet integration framework..."
         $OC patch kueue.kueue.openshift.io/cluster --type=json -p \
           '[{"op":"add","path":"/spec/config/integrations/frameworks/-","value":"DisaggregatedSet"}]'
-        $OC wait kueue.kueue.openshift.io/cluster --for=condition=Available="False" --timeout=120s
         DISAGGREGATEDSET_ADDED=true
+        $OC rollout status deployment/kueue-controller-manager -n "$KUEUE_NAMESPACE" --timeout=120s
       fi
       ;;
     sequential)
