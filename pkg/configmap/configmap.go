@@ -26,10 +26,12 @@ import (
 	resourcev1 "k8s.io/api/resource/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/component-base/config/v1alpha1"
+	"k8s.io/component-base/featuregate"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	configapi "sigs.k8s.io/kueue/apis/config/v1beta2"
+	"sigs.k8s.io/kueue/pkg/features"
 
 	kueue "github.com/openshift/kueue-operator/pkg/apis/kueueoperator/v1"
 	"github.com/openshift/kueue-operator/pkg/util"
@@ -284,37 +286,37 @@ func buildResources(resources kueue.Resources, draAPIsAvailable, draConsumableCa
 // 0.21+ for consumable-capacity and prioritized-list). They all depend on
 // KueueDRAIntegration, so they must be disabled together: enabling a sub-gate while
 // the parent is disabled fails the operand's configuration validation.
-var draDefaultOnGates = []string{
-	"KueueDRAIntegration",
-	"KueueDRAIntegrationExtendedResource",
-	"KueueDRAIntegrationPartitionableDevices",
-	"KueueDRAIntegrationConsumableCapacity",
+var draDefaultOnGates = []featuregate.Feature{
+	features.KueueDRAIntegration,
+	features.KueueDRAIntegrationExtendedResource,
+	features.KueueDRAIntegrationPartitionableDevices,
+	features.KueueDRAIntegrationConsumableCapacity,
 }
 
 func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draConsumableCapacityEnabled bool) map[string]bool {
 	gates := []struct {
-		name    string
+		name    featuregate.Feature
 		enabled bool
 	}{
 		{
 			// KueueDRAIntegration, KueueDRAIntegrationExtendedResource, and
 			// KueueDRAIntegrationPartitionableDevices are enabled by default in Kueue 0.19+.
 			// Enable when consumable-capacity DRA is configured.
-			name:    "KueueDRAIntegrationConsumableCapacity",
+			name:    features.KueueDRAIntegrationConsumableCapacity,
 			enabled: draConsumableCapacityEnabled && util.HasSourceOfType(kueueCfg.Resources, kueue.DeviceClassSourceTypeCapacity),
 		},
 		{
 			// SparkApplicationIntegration is Alpha in Kueue, so we explicitly enable it
 			// when SparkApplication is in the frameworks list. Once it graduates to Beta in upstream
 			// Kueue, it will be enabled by default and this explicit enablement won't be necessary.
-			name:    "SparkApplicationIntegration",
+			name:    features.SparkApplicationIntegration,
 			enabled: slices.Contains(kueueCfg.Integrations.Frameworks, kueue.KueueIntegrationSparkApplication),
 		},
 		{
 			// ShortWorkloadNames prevents workload names from exceeding the 63-char
 			// Kubernetes label-value limit in the MultiKueue external-frameworks adapter.
 			// See https://issues.redhat.com/browse/OCPBUGS-82009.
-			name: "ShortWorkloadNames",
+			name: features.ShortWorkloadNames,
 			enabled: len(kueueCfg.Integrations.ExternalFrameworks) > 0 ||
 				(kueueCfg.MultiKueue != nil && len(kueueCfg.MultiKueue.ExternalFrameworks) > 0),
 		},
@@ -327,7 +329,7 @@ func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draC
 	featureGates := map[string]bool{}
 	for _, g := range gates {
 		if g.enabled {
-			featureGates[g.name] = true
+			featureGates[string(g.name)] = true
 		}
 	}
 	// When the DRA GA API (resource.k8s.io/v1 DeviceClass) is not served on the
@@ -336,7 +338,7 @@ func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draC
 	// syncs, crash-looping the kueue-controller-manager (e.g. OCP < 4.21).
 	if !draAPIsAvailable {
 		for _, name := range draDefaultOnGates {
-			featureGates[name] = false
+			featureGates[string(name)] = false
 		}
 	}
 	if len(featureGates) == 0 {
