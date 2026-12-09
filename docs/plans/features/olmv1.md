@@ -98,12 +98,12 @@ There are no upstream tests for OLMv1 lifecycle management. OLM is an OpenShift-
 
 | ID | Scenario | What It Validates |
 |----|----------|-------------------|
-| OLMV1-014 | In-graph upgrade by patching `spec.source.catalog.version` (1.3.1 → 1.3.2) | Patching the version within the same channel triggers a rollout; ClusterExtension transitions through `Progressing` to `Installed` with version 1.3.2 |
-| OLMV1-015 | Cross-channel upgrade rejected under `CatalogProvided` (1.3.x → 1.5.1) | Upgrade from 1.3.x to 1.5.1 is deterministically rejected under default `CatalogProvided` policy because channels are not connected; `Progressing` condition shows reason `Retrying` |
-| OLMV1-016 | Upgrade with `upgradeConstraintPolicy: SelfCertified` (1.3.2 → 1.5.1) | Cross-channel upgrade from 1.3.2 to 1.5.1 succeeds with `SelfCertified` policy, bypassing catalog upgrade constraints |
-| OLMV1-017 | CRD upgrade safety with `enforcement: Strict` | Real Kueue bundles do not trip Strict enforcement. Requires a crafted test bundle with backward-incompatible CRD changes; may be out of scope for initial testing |
-| OLMV1-018 | CRD upgrade safety with `enforcement: None` | CRD changes are applied without validation; potentially breaking CRD modifications proceed |
-| OLMV1-019 | Downgrade attempt is rejected | Attempting to patch to a lower version is rejected by the upgrade constraint policy (with `CatalogProvided`) |
+| OLMV1-014 | In-graph upgrade by patching `spec.source.catalog.version` (1.4.4 → 1.4.5) | Patching the version within the same channel triggers a rollout; kueue-operator.v1.4.5 skips 1.4.0–1.4.4 in stable-v1.4; ClusterExtension transitions through `Progressing` to `Installed` with version 1.4.5 |
+| OLMV1-015 | Cross-channel upgrade rejected under `CatalogProvided` (1.4.5 → 1.5.1) | Upgrade from 1.4.5 to 1.5.1 is deterministically rejected under default `CatalogProvided` policy because stable-v1.4 and stable-v1.5 channels are not connected; `Progressing` condition shows reason `Retrying` |
+| OLMV1-017 | CRD upgrade safety — Strict blocks real upgrade (1.4.5 → 1.5.1) | With `SelfCertified` + `Strict`, the 1.4.5→1.5.1 upgrade is blocked: v1.5.1 adds a CEL rule to `deviceClassMappings` that OLM treats as unsafe. Version stays at 1.4.5; `Progressing` shows `Retrying` with CRD validation error. **Customer impact:** Strict is the default when `spec.install.preflight` is omitted |
+| OLMV1-016 | Upgrade with `SelfCertified` + `enforcement: None` (1.4.5 → 1.5.1) | After 017 showed Strict blocking, switching enforcement to `None` while keeping `SelfCertified` allows the cross-channel upgrade to 1.5.1 to proceed |
+| OLMV1-018 | CRD upgrade safety with `enforcement: None` | Validated by OLMV1-016: enforcement `None` skips CRD field validation, allowing the `deviceClassMappings` CEL rule change through |
+| OLMV1-019 | Downgrade attempt is rejected | Attempting to patch to 1.4.4 from 1.5.1 is rejected by the upgrade constraint policy (with `CatalogProvided`) |
 | OLMV1-020 | Post-upgrade operator functionality | After a successful version upgrade, the Kueue operator remains functional — existing `Kueue` CR is reconciled, pods are running, concrete Job submission creates a Workload resource, and existing workloads are preserved |
 
 #### OLMv0 to OLMv1 Migration
@@ -720,7 +720,7 @@ spec:
     sourceType: Catalog
     catalog:
       packageName: kueue-operator
-      version: "1.3.1"
+      version: "1.4.4"
   install:
     preflight:
       crdUpgradeSafety:
@@ -731,13 +731,14 @@ oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 ```
 
-#### OLMV1-014: In-graph upgrade by patching version (1.3.1 → 1.3.2)
+#### OLMV1-014: In-graph upgrade by patching version (1.4.4 → 1.4.5)
 
 ```bash
 # Patch the version to trigger an in-graph upgrade (same channel)
+# kueue-operator.v1.4.5 skips 1.4.0–1.4.4 in stable-v1.4
 oc patch clusterextension kueue-operator \
   --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.3.2"}}}}'
+  -p '{"spec":{"source":{"catalog":{"version":"1.4.5"}}}}'
 
 # Watch the upgrade progress
 oc get clusterextension kueue-operator -w
@@ -749,112 +750,121 @@ oc wait clusterextension kueue-operator \
 # Verify the new version
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
-# Expected: 1.3.2 (in-graph upgrade succeeds under default CatalogProvided policy)
+# Expected: 1.4.5 (in-graph upgrade succeeds under default CatalogProvided policy)
 ```
 
-#### OLMV1-015: Cross-channel upgrade rejected under CatalogProvided (1.3.x → 1.5.1)
+#### OLMV1-015: Cross-channel upgrade rejected under CatalogProvided (1.4.5 → 1.5.1)
 
 ```bash
-# After OLMV1-014, the operator is at 1.3.2
+# After OLMV1-014, the operator is at 1.4.5
 # Attempt cross-channel upgrade to 1.5.1 with CatalogProvided (default)
 oc patch clusterextension kueue-operator \
   --type=merge \
   -p '{"spec":{"source":{"catalog":{"version":"1.5.1","upgradeConstraintPolicy":"CatalogProvided"}}}}'
 
-# Expected: Upgrade is deterministically rejected — channels are not connected
+# Expected: Upgrade is deterministically rejected — stable-v1.4 and stable-v1.5 are not connected
 # Check the Progressing condition for the rejection
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
-# Expected: reason=Retrying, message indicates no valid upgrade path from 1.3.2 to 1.5.1
+# Expected: reason=Retrying, message indicates no valid upgrade path from 1.4.5 to 1.5.1
 
 # Verify the operator remains at the previous version
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
-# Expected: 1.3.2 (unchanged — upgrade was rejected)
+# Expected: 1.4.5 (unchanged — upgrade was rejected)
 
-# Reset the version back to 1.3.2 to clear the error state
+# Reset the version back to 1.4.5 to clear the error state
 oc patch clusterextension kueue-operator \
   --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.3.2"}}}}'
+  -p '{"spec":{"source":{"catalog":{"version":"1.4.5"}}}}'
 ```
 
-#### OLMV1-016: Upgrade with SelfCertified constraint policy (1.3.2 → 1.5.1)
+#### OLMV1-017: CRD upgrade safety — Strict blocks 1.4.5 → 1.5.1
+
+> **Finding:** From 1.4.5, Strict enforcement blocks the upgrade to 1.5.1. The v1.5.1
+> bundle adds a CEL validation rule to `spec.config.resources.deviceClassMappings` — a
+> field that already exists in the 1.4 CRD. OLM treats adding a CEL rule to an existing
+> field as an unsafe CRD change:
+>
+> ```
+> validating upgrade for CRD "kueues.kueue.openshift.io": v1:
+> ^.spec.config.resources.deviceClassMappings.items.sources.items: unhandled: unhandled changes found
+> (Rule <empty> -> "has(self.type) && self.type == 'Capacity' ? has(self.capacity) : !has(self.capacity)";
+> Message <empty> -> "capacity is required when type is Capacity, and forbidden otherwise")
+> ```
+>
+> No crafted bundle is needed — this is a real negative test. From 1.3.x the
+> `deviceClassMappings` field does not exist, so the same change counts as additive and
+> Strict does not block it. The difference is specific to the 1.4 → 1.5 transition.
+>
+> **Customer impact:** `Strict` is the default when `spec.install.preflight` is omitted.
+> A customer on 1.4.x needs **both** `upgradeConstraintPolicy: SelfCertified` **and**
+> `crdUpgradeSafety.enforcement: None` to reach 1.5.1. This should be called out in the
+> product documentation.
 
 ```bash
-# After OLMV1-015, operator is at 1.3.2
-# Set SelfCertified to allow cross-channel version transition
+# After OLMV1-015, the operator is at 1.4.5 with CatalogProvided
+# Apply SelfCertified (to bypass channel constraints) + Strict + version 1.5.1 in one patch
+oc patch clusterextension kueue-operator --type=merge -p \
+  '{"spec":{"install":{"preflight":{"crdUpgradeSafety":{"enforcement":"Strict"}}},"source":{"catalog":{"upgradeConstraintPolicy":"SelfCertified","version":"1.5.1"}}}}'
+
+# Expected: Upgrade is blocked by Strict CRD safety enforcement
+# The deviceClassMappings CEL rule change is flagged as unsafe
+sleep 30
+
+oc get clusterextension kueue-operator \
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
+# Expected: reason=Retrying, message contains "unhandled changes found" and
+# references the deviceClassMappings CEL rule
+
+# Verify the version is unchanged
+oc get clusterextension kueue-operator \
+  -o jsonpath='{.status.install.bundle.version}'
+# Expected: 1.4.5 (upgrade blocked by Strict enforcement)
+```
+
+#### OLMV1-016: Upgrade with SelfCertified + enforcement: None (1.4.5 → 1.5.1)
+
+> **Note:** This step follows OLMV1-017. The extension already has `SelfCertified` and
+> `version: "1.5.1"` set from the 017 patch. Only the enforcement needs to change.
+> This validates both the SelfCertified cross-channel upgrade and enforcement: None.
+
+```bash
+# After OLMV1-017 showed Strict blocking, switch enforcement to None
+# SelfCertified and version 1.5.1 are already set from 017
 oc patch clusterextension kueue-operator \
   --type=merge \
-  -p '{"spec":{"source":{"catalog":{"upgradeConstraintPolicy":"SelfCertified","version":"1.5.1"}}}}'
+  -p '{"spec":{"install":{"preflight":{"crdUpgradeSafety":{"enforcement":"None"}}}}}'
 
 oc wait clusterextension kueue-operator \
   --for=condition=Installed --timeout=300s
 
-# Expected: Cross-channel upgrade succeeds with SelfCertified (bypasses constraints)
+# Expected: Cross-channel upgrade to 1.5.1 succeeds with SelfCertified + enforcement: None
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
 # Expected: 1.5.1
 ```
 
-#### OLMV1-017: CRD upgrade safety — Strict
-
-> **Note:** Real Kueue operator bundles do not contain backward-incompatible CRD changes
-> that would trip Strict enforcement. To fully validate this scenario, a crafted test
-> bundle with intentionally breaking CRD modifications (e.g., removing a field or
-> changing a field type) would need to be built and published to a test catalog.
-> This scenario may be out of scope for initial testing.
-
-```bash
-# Set enforcement to Strict
-oc patch clusterextension kueue-operator \
-  --type=merge \
-  -p '{"spec":{"install":{"preflight":{"crdUpgradeSafety":{"enforcement":"Strict"}}}}}'
-
-# With real Kueue bundles, Strict enforcement should not block the upgrade
-# because CRD changes between versions are backward-compatible
-oc patch clusterextension kueue-operator \
-  --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.5.1"}}}}'
-
-oc wait clusterextension kueue-operator \
-  --for=condition=Installed --timeout=300s
-
-# Expected: Upgrade succeeds because real CRD changes are compatible
-oc get clusterextension kueue-operator \
-  -o jsonpath='{.status.conditions}'
-# To test the blocking behavior, a crafted bundle with incompatible CRD
-# changes would need to be used. The expected behavior would be:
-# CRDUpgradeSafety condition explaining which fields failed validation
-```
-
 #### OLMV1-018: CRD upgrade safety — None
 
+> **Note:** Validated by OLMV1-016 above. Switching enforcement from `Strict` to `None`
+> allowed the `deviceClassMappings` CEL rule change to pass through without validation,
+> completing the 1.4.5 → 1.5.1 upgrade. No separate step is needed.
+
 ```bash
-# Set enforcement to None (skip CRD safety checks)
-oc patch clusterextension kueue-operator \
-  --type=merge \
-  -p '{"spec":{"install":{"preflight":{"crdUpgradeSafety":{"enforcement":"None"}}}}}'
-
-# Upgrade proceeds without CRD field validation
-oc patch clusterextension kueue-operator \
-  --type=merge \
-  -p '{"spec":{"source":{"catalog":{"version":"1.5.1"}}}}'
-
-oc wait clusterextension kueue-operator \
-  --for=condition=Installed --timeout=300s
-
-# Expected: Upgrade succeeds regardless of CRD field changes
+# Confirm enforcement: None is in effect and the upgrade completed
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
+# Expected: 1.5.1 — confirming enforcement: None allowed the CRD changes through
 ```
 
 #### OLMV1-019: Downgrade attempt
 
 ```bash
-# Attempt to downgrade with CatalogProvided policy (from 1.5.1 back to 1.3.1)
+# Attempt to downgrade with CatalogProvided policy (from 1.5.1 back to 1.4.4)
 oc patch clusterextension kueue-operator \
   --type=merge \
-  -p '{"spec":{"source":{"catalog":{"upgradeConstraintPolicy":"CatalogProvided","version":"1.3.1"}}}}'
+  -p '{"spec":{"source":{"catalog":{"upgradeConstraintPolicy":"CatalogProvided","version":"1.4.4"}}}}'
 
 # Expected: Error — downgrades are not allowed by the catalog constraint policy
 # Check the Progressing condition for the rejection
@@ -1007,13 +1017,19 @@ oc wait kueue cluster --for=condition=Available --timeout=120s
 
 > **Important:** Do NOT delete the `redhat-operators` CatalogSource. The built-in
 > `openshift-redhat-operators` ClusterCatalog already serves the package for OLMv1.
+>
+> **Warning:** The backup in Step 1 is **mandatory**, not optional. Step 5 may require
+> deleting `kueues.kueue.openshift.io` CRD to resolve collisions, which cascade-deletes
+> any remaining Kueue CR.
 
 ```bash
 # Step 1: Back up and delete the Kueue CR while the OLMv0 operator is still running
+# WARNING: This backup is MANDATORY — Step 5 may delete the kueues.kueue.openshift.io
+# CRD, which cascade-deletes any remaining Kueue CR. Without this backup, the CR is lost.
 oc get kueue cluster -o yaml > /tmp/kueue-cr-backup.yaml
-oc delete kueue cluster
-# Wait for the operand to be cleaned up by the still-running operator
-sleep 10
+oc delete kueue cluster --wait --timeout=180s
+# --wait confirms the finalizer was processed while the OLMv0 operator was still running.
+# This avoids stranding kueue.openshift.io/finalizer (see OLMV1-009b for the same hazard).
 
 # Step 2: Record the current CSV and delete OLMv0 resources
 CURRENT_CSV=$(oc get subscription kueue-operator \
@@ -1050,14 +1066,23 @@ spec:
         enforcement: None
 EOF
 
-# Step 5: Check for ObjectCollision and resolve if needed
-# Wait briefly for the ClusterObjectSet to report status
-sleep 15
-oc get clusterextension kueue-operator \
-  -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}'
-# If reason=Retrying with ObjectCollision, delete the colliding objects:
-# oc get clusterobjectset -l olm.operatorframework.io/owner-name=kueue-operator -o yaml
-# Delete each object listed as colliding, then wait for resolution
+# Step 5: Resolve ObjectCollisions in a loop
+# Collisions appear one phase at a time — fixing one reveals the next.
+# On 1.5.1, the known colliding objects are:
+#   - customresourcedefinitions/kueues.kueue.openshift.io
+#   - clusterroles/kueue-batch-admin-role
+#   - clusterroles/kueue-batch-user-role
+#
+# WARNING: Deleting kueues.kueue.openshift.io CRD will cascade-delete any remaining
+# Kueue CR. The backup in Step 1 is mandatory for this reason.
+
+# List colliding objects:
+oc get clusterobjectset -o json | jq -r '.items[].status.observedPhases[]?.objectDetails[]?
+  | select(.messages[]? | test("collision")) | [.resource, .name] | join("/")' | sort -u
+
+# Delete each colliding object, then recheck — collisions surface one phase at a time:
+# oc delete <resource>/<name>
+# Re-run the jq command above after each round of deletions until no collisions remain.
 
 # Step 6: Wait for Installed condition
 oc wait clusterextension kueue-operator \
