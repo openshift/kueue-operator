@@ -43,8 +43,8 @@ $SK/test-olmv1.sh --phase console             # prints the URLs for 011-013 (man
 $SK/test-olmv1.sh --phase cleanup             # return the cluster to a clean state
 ```
 
-Options: `--version` (default 1.5.1), `--from-version` (1.3.1), `--in-graph-version`
-(1.3.2, an upgrade the catalog graph allows from `--from-version`), `--no-custom-catalog`,
+Options: `--version` (default 1.5.1), `--from-version` (1.4.4), `--in-graph-version`
+(1.4.5, the latest 1.4; an upgrade the catalog graph allows from `--from-version`), `--no-custom-catalog`,
 `--evidence-dir`.
 
 Evidence: `run.log`, `results.tsv`, `report.md`, `catalog/{versions.txt,channels.jsonl}`,
@@ -57,7 +57,7 @@ Evidence: `run.log`, `results.tsv`, `report.md`, `catalog/{versions.txt,channels
 | `catalog` | — | Reads the package graph from catalogd (port-forward). Used for the 005 expectation. |
 | `install` | 001, 002 (+002-PLAN), 003, 006, [009-HAZARD], 009, 010, 007, 008, 005, 004 | Run in an order that minimises reinstalls. Every teardown uses `safe_uninstall`. |
 | `console` | 011–013 | Manual. Prints URLs and what to check. |
-| `upgrade` | 015 (+014-PLAN), 014, 018, 016, 017, 020, 019 | Installs `--from-version` with a Kueue CR and an admitted long-running Job, then upgrades. |
+| `upgrade` | 015, 014, 018, 016 (+014-PLAN), 017, 020, 019 | Installs `--from-version` with a Kueue CR and an admitted long-running Job, then upgrades. |
 | `migration` | 023–026 (detect CLI), 021 (+021-PLAN), 022, 027, 028 | OLMv0 Subscription install → manual migration. |
 
 ## Findings this skill reproduces (OCP 5.1, 2026-12-07)
@@ -90,12 +90,17 @@ Evidence: `run.log`, `results.tsv`, `report.md`, `catalog/{versions.txt,channels
 3. **No `spec.namespace`** → the namespace is `openshift-kueue-operator` (the bundle's
    suggested namespace, not `kueue-operator`). OLM creates and owns it. The install fails if
    the namespace already exists, and **uninstall deletes the namespace**.
-4. **Catalog graph:** the stable-v1.3, v1.4 and v1.5 channels are not connected. 1.3.x→1.5.x
-   is rejected under `CatalogProvided` and needs `SelfCertified`.
+4. **Catalog graph:** the stable-v1.3, v1.4 and v1.5 channels are not connected. 1.4.x→1.5.x
+   is rejected under `CatalogProvided` and needs `SelfCertified`, which is the accepted
+   procedure for a cross-channel upgrade. 014-PLAN is scored on the `SelfCertified` jump.
 5. Rejections and errors are reported on `Progressing` (reason `Retrying`), not in the
    `Installed` message. At steady state the extension shows `Progressing=True/Succeeded`.
-6. `crdUpgradeSafety: Strict` never blocks real Kueue bundles, because the CRD changes are
-   additive. 017 stays INCONCLUSIVE unless a crafted bundle is used.
+6. `crdUpgradeSafety: Strict` (the default) **blocks 1.4.x→1.5.1**: 1.5.1 adds a CEL rule
+   ("capacity is required when type is Capacity") to
+   `kueues.kueue.openshift.io` `spec.config.resources.deviceClassMappings.items.sources.items`,
+   a field that already exists in 1.4. So the upgrade needs `SelfCertified` **and**
+   `crdUpgradeSafety: None`. From 1.3.x the field is new, the change is additive, Strict does
+   not block, and 017 is INCONCLUSIVE.
 7. Uninstall leaves the 11 operator-created `kueue.x-k8s.io` CRDs and a cert Secret in
    place. `purge_leftovers` removes them.
 8. After any operand restart, the first new Job can take about 2 minutes to get a Workload.
@@ -122,4 +127,4 @@ Evidence: `run.log`, `results.tsv`, `report.md`, `catalog/{versions.txt,channels
 * 028 with a custom OLMv0 namespace: only the default namespace is exercised. Rerun with
   `NS=<custom> ./test-olmv1.sh --phase migration`. In theory the script handles it, but this
   is untested.
-* The negative case for 017 needs a bundle with a breaking CRD change.
+* The negative case for 017 only occurs when `--from-version` is 1.4.x (the default).

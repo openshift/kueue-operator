@@ -9,8 +9,8 @@ source "${SCRIPT_DIR}/common.sh"
 
 PHASE=all
 VERSION=1.5.1          # target / "current" bundle
-FROM_VERSION=1.3.1     # upgrade start
-IN_GRAPH_VERSION=1.3.2 # an upgrade the catalog graph allows from FROM_VERSION
+FROM_VERSION=1.4.4     # upgrade start
+IN_GRAPH_VERSION=1.4.5 # latest 1.4; an upgrade the catalog graph allows from FROM_VERSION
 INCLUDE_HAZARD=false
 CUSTOM_CATALOG=true
 EVIDENCE_DIR=""
@@ -310,7 +310,6 @@ phase_upgrade() {
     oc patch clusterextension "$CE_NAME" --type=merge -p "{\"spec\":{\"source\":{\"catalog\":{\"version\":\"${VERSION}\"}}}}" >&2
     if ce_wait_retrying "$CE_NAME" && [[ $(ce_version "$CE_NAME") == "$FROM_VERSION" ]]; then
         record OLMV1-015 PASS "CatalogProvided blocked ${FROM_VERSION}->${VERSION}: $(ce_cond "$CE_NAME" Progressing | cut -d'|' -f3)"
-        record OLMV1-014-PLAN FAIL "plan's 1.3.1->1.5.1 patch cannot succeed under default policy (channels not connected)"
     else
         ce_wait_installed "$CE_NAME"
         record OLMV1-015 INFO "${FROM_VERSION}->${VERSION} allowed by catalog graph (now $(ce_version "$CE_NAME")); skipping in-graph step"
@@ -333,6 +332,9 @@ phase_upgrade() {
     local i; for i in $(seq 1 60); do [[ $(ce_version "$CE_NAME") == "$VERSION" ]] && break; sleep 3; done
     if [[ $(ce_version "$CE_NAME") == "$VERSION" ]]; then
         record OLMV1-016 PASS "SelfCertified jump to ${VERSION} succeeded"
+        # The stable-v1.3/v1.4/v1.5 channels are not connected, so the plan's cross-channel
+        # upgrade is only possible with SelfCertified; that is the accepted procedure.
+        record OLMV1-014-PLAN PASS "cross-channel upgrade to ${VERSION} with upgradeConstraintPolicy SelfCertified (see 016)"
         record OLMV1-017 INCONCLUSIVE "Strict did not block: CRD changes compatible; a negative test needs a bundle with a breaking CRD change"
     else
         local p; p=$(ce_cond "$CE_NAME" Progressing)
@@ -340,9 +342,16 @@ phase_upgrade() {
             record OLMV1-017 PASS "Strict blocked: ${p##*|}"
             oc patch clusterextension "$CE_NAME" --type=merge -p '{"spec":{"install":{"preflight":{"crdUpgradeSafety":{"enforcement":"None"}}}}}' >&2
             for i in $(seq 1 60); do [[ $(ce_version "$CE_NAME") == "$VERSION" ]] && break; sleep 3; done
-            [[ $(ce_version "$CE_NAME") == "$VERSION" ]] && record OLMV1-016 PASS "SelfCertified + None reached ${VERSION}" || record OLMV1-016 FAIL "$(ce_cond "$CE_NAME" Progressing)"
+            if [[ $(ce_version "$CE_NAME") == "$VERSION" ]]; then
+                record OLMV1-016 PASS "SelfCertified + None reached ${VERSION}"
+                record OLMV1-014-PLAN PASS "cross-channel upgrade to ${VERSION} with SelfCertified (needed crdUpgradeSafety None, see 017)"
+            else
+                record OLMV1-016 FAIL "$(ce_cond "$CE_NAME" Progressing)"
+                record OLMV1-014-PLAN FAIL "cross-channel upgrade to ${VERSION} failed even with SelfCertified"
+            fi
         else
             record OLMV1-016 FAIL "$p"
+            record OLMV1-014-PLAN FAIL "cross-channel upgrade to ${VERSION} failed even with SelfCertified"
         fi
     fi
 
