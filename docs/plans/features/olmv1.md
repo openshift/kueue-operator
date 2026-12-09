@@ -83,7 +83,7 @@ There are no upstream tests for OLMv1 lifecycle management. OLM is an OpenShift-
 | OLMV1-007 | Namespace must pre-exist — install with non-existent namespace fails | ClusterExtension referencing a namespace that does not exist reports an error condition rather than creating the namespace |
 | OLMV1-008 | `spec.serviceAccount` deprecation on OCP 5.0+ | Installing without `spec.serviceAccount` succeeds (operator-controller uses cluster-admin); if specified, it is ignored or deprecated warning is emitted |
 | OLMV1-009 | Uninstall via `oc delete clusterextension` with proper ordering | Proper uninstall order: workloads/queues → Kueue CR → ClusterExtension. Operator deployment, `kueues.kueue.openshift.io` CRD, and RBAC are removed; operand-created `kueue.x-k8s.io` CRDs remain. OLM-managed namespace is deleted |
-| OLMV1-009b | Delete ClusterExtension with Kueue CR present — stuck finalizer | Deleting ClusterExtension before cleaning up the CR causes a stuck finalizer; recovery procedure is to delete the blocking CR, then the ClusterExtension completes deletion |
+| OLMV1-009b | Delete ClusterExtension with Kueue CR present — stranded finalizer | Deleting ClusterExtension before cleaning up the CR removes the extension immediately, but the operator is gone before it can process the Kueue CR's `kueue.openshift.io/finalizer`; the CR and its CRD stay in Terminating state. Recovery: patch the finalizer away with `oc patch kueue cluster --type=merge -p '{"metadata":{"finalizers":null}}'` |
 | OLMV1-010 | Reinstall after uninstall | After a clean OLMV1-009 uninstall, recreating the ClusterExtension installs cleanly. Note: if prior uninstall left residual objects, `ObjectCollision` may occur |
 
 #### Console Verification (Manual — TechPreview)
@@ -112,11 +112,11 @@ There are no upstream tests for OLMv1 lifecycle management. OLM is an OpenShift-
 |----|----------|-------------------|
 | OLMV1-021 | Manual migration: back up CR, remove OLMv0 resources, create ClusterExtension, resolve collisions | Back up and delete Kueue CR while OLMv0 operator runs, delete Subscription/CSV/OperatorGroup (NOT CatalogSource), create ClusterExtension, delete colliding objects from ClusterObjectSet status, wait for Installed, restore Kueue CR |
 | OLMV1-022 | Manual migration preserves operator data | After manual migration, Kueue CR config survives only through backup/restore. ClusterQueues, LocalQueues, and workloads survive untouched |
-| OLMV1-023 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 check` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
-| OLMV1-024 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 convert` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
-| OLMV1-025 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 rollback` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
-| OLMV1-026 | **BLOCKED** — CLI tool `migrate-operators-v0-to-v1 cleanup` | Blocked until migration CLI tool ships. Tool does not exist in `oc` 5.1.0. Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
-| OLMV1-027 | Migration preserves `AllNamespaces` install mode | Post-migration, no OperatorGroup exists and no `olm.targetNamespaces` annotation is present, confirming cluster-wide scope (the only mode supported in OCP 5.1) |
+| OLMV1-023 | CLI tool `migrate-operators-v0-to-v1 convert` — OLMv0 to OLMv1 | Removes Subscription and CatalogSource, creates ClusterExtension; ClusterExtension reaches `Installed` (~20s after convert). CLI binary built from `library-olm` main branch; official release via [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) pending |
+| OLMV1-024 | CLI tool `migrate-operators-v0-to-v1 rollback` — OLMv1 to OLMv0 | Restores Subscription and CatalogSource from the MigrationTarget CR; takes ~12s. Uses ClusterExtension name (`kueue-operator-migrate`), requires `--acknowledge-installed` |
+| OLMV1-025 | CLI tool `migrate-operators-v0-to-v1 convert` — re-convert after rollback | Re-runs convert after a rollback to verify idempotency; same command as OLMV1-023 |
+| OLMV1-026 | CLI tool `migrate-operators-v0-to-v1 cleanup` — remove MigrationTarget | Removes the MigrationTarget CR; takes ~15s. Final step after a successful convert when rollback is no longer needed |
+| OLMV1-027 | Migration preserves `AllNamespaces` install mode; OperatorGroup behavior | Post-migration, no `olm.targetNamespaces` annotation is present, confirming cluster-wide scope (the only mode supported in OCP 5.1). After CLI `convert`, the OperatorGroup remains by default unless `--delete-operatorgroup` is passed — this is by design (the OperatorGroup is not harmful, just unnecessary for OLMv1). After manual migration, no OperatorGroup exists (it was explicitly deleted in OLMV1-021) |
 | OLMV1-028 | Migration from OLMv0 with custom namespace | Record the OLMv0 namespace (via `operators.coreos.com/kueue-operator.<ns>` label) BEFORE deleting the Subscription; post-migration ClusterExtension `spec.namespace` matches the original |
 
 ## Out of Scope
@@ -552,7 +552,21 @@ oc get namespace openshift-kueue-operator
 # Expected: Namespace still exists (we explicitly created it in this test)
 ```
 
-#### OLMV1-009b: Delete ClusterExtension with CR present — stuck finalizer
+#### OLMV1-009b: Delete ClusterExtension with CR present — stranded finalizer
+
+> **Finding:** When the ClusterExtension is deleted before the Kueue CR, the extension
+> resource itself is removed immediately — OLM does not block on the CR. However, the
+> operator is now gone, so nothing can process the `kueue.openshift.io/finalizer` on the
+> Kueue CR. The CR enters `Terminating` state and stays there. The
+> `kueues.kueue.openshift.io` CRD also stays because it is owned by the Terminating CR.
+>
+> **Recovery:** Patch the finalizer away — the CR is already Terminating, it just cannot
+> complete deletion on its own:
+> ```
+> oc patch kueue cluster --type=merge -p '{"metadata":{"finalizers":null}}'
+> ```
+> Note: `oc delete kueue cluster` does NOT work here because the CR is already marked for
+> deletion. The delete command returns immediately but the CR remains stuck.
 
 ```bash
 # Install the operator
@@ -596,23 +610,42 @@ EOF
 oc wait kueue cluster --for=condition=Available --timeout=120s
 
 # Delete ClusterExtension WITHOUT deleting the CR first (incorrect order)
-oc delete clusterextension kueue-operator --timeout=30s || true
+oc delete clusterextension kueue-operator
 
-# Expected: ClusterExtension deletion is stuck due to finalizer
-oc get clusterextension kueue-operator \
-  -o jsonpath='{.metadata.deletionTimestamp}'
-# Expected: Deletion timestamp is set (resource is being deleted but stuck)
+# Expected: ClusterExtension is deleted immediately (resource is removed)
+oc get clusterextension kueue-operator
+# Expected: Not found — the extension resource itself is gone
 
-# Recovery: delete the blocking CR
-oc delete kueue cluster --ignore-not-found
-oc delete workloads.kueue.x-k8s.io --all --all-namespaces --ignore-not-found
+# The operator is now removed, but the Kueue CR has a stranded finalizer
+oc get kueue cluster -o jsonpath='{.metadata.finalizers}'
+# Expected: ["kueue.openshift.io/finalizer"]
 
-# Wait for ClusterExtension deletion to complete
-oc wait clusterextension kueue-operator --for=delete --timeout=120s
+oc get kueue cluster -o jsonpath='{.metadata.deletionTimestamp}'
+# Expected: Not set yet — the CR is not automatically deleted, it stays Active
+# but cannot be cleaned up because the operator that processes the finalizer is gone
+
+# Attempt to delete the CR — it enters Terminating but stays stuck
+oc delete kueue cluster --timeout=30s || true
+
+oc get kueue cluster -o jsonpath='{.metadata.deletionTimestamp}'
+# Expected: Deletion timestamp is set (CR is Terminating)
+
+# The CRD also stays because it is owned by the Terminating CR
+oc get crd kueues.kueue.openshift.io
+# Expected: CRD still exists
+
+# Recovery: patch the finalizer away (oc delete does NOT work — CR is already Terminating)
+oc patch kueue cluster --type=merge -p '{"metadata":{"finalizers":null}}'
+
+# Wait for the CR to complete deletion now that the finalizer is removed
+sleep 5
 
 # Verify clean state
-oc get clusterextension kueue-operator
-# Expected: Not found (deletion completed after removing the blocking CR)
+oc get kueue cluster
+# Expected: Not found (CR deletion completed after finalizer was patched away)
+
+oc get crd kueues.kueue.openshift.io
+# Expected: Not found (CRD is removed now that the owning CR is gone)
 ```
 
 #### OLMV1-010: Reinstall after uninstall
@@ -1130,79 +1163,156 @@ oc get workloads.kueue.x-k8s.io --all-namespaces
 # Expected: Pre-existing workloads retain their admission status
 ```
 
-#### OLMV1-023: CLI tool — check
+#### OLMV1-023: CLI tool — convert (OLMv0 → OLMv1)
 
-> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
-> These tests are blocked until the migration CLI tool ships.
-> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
-
-```bash
-# BLOCKED — tool not available in oc 5.1.0
-# When available, run:
-# oc adm migrate-operators-v0-to-v1 check
-#
-# Expected output: Lists OLMv0-installed operators and their migration eligibility
-# The Kueue operator should be listed as eligible for migration
-# Output includes: operator name, namespace, current version, install mode
-```
-
-#### OLMV1-024: CLI tool — convert
-
-> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
-> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+> **Note:** The `migrate-operators-v0-to-v1` CLI binary is built from the `library-olm`
+> main branch. The `olm-0to1` release build has a stale pin and should not be used.
+> The official release via [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+> is still pending.
 
 ```bash
-# BLOCKED — tool not available in oc 5.1.0
-# When available, run:
-# oc adm migrate-operators-v0-to-v1 convert \
-#   --subscription-namespace=openshift-kueue-operator \
-#   --subscription-name=kueue-operator
-#
+# Precondition: OLMv0-installed Kueue operator is running
+oc get subscription -n openshift-kueue-operator kueue-operator
+# Expected: Subscription exists
+
+# Run the CLI convert command (~25 seconds)
+migrate-operators-v0-to-v1 convert kueue-operator \
+  -n openshift-kueue-operator
+
 # Expected: The tool performs the following automatically:
-# 1. Creates a ClusterCatalog if one does not exist
+# 1. Removes the OLMv0 Subscription and CatalogSource
 # 2. Creates a ClusterExtension for the operator
-# 3. Removes the OLMv0 Subscription and CSV
-# 4. Reports success with the new ClusterExtension name
+# 3. Reports success with the new ClusterExtension name (kueue-operator-migrate)
+
+# Verify the ClusterExtension reaches Installed (~20s after convert finishes)
+oc wait clusterextension kueue-operator-migrate \
+  --for=condition=Installed --timeout=120s
+
+oc get clusterextension kueue-operator-migrate \
+  -o jsonpath='{.status.install.bundle.version}'
+# Expected: Installed version matches the OLMv0 version
+
+# Verify OLMv0 resources are removed
+oc get subscription -n openshift-kueue-operator kueue-operator 2>&1 || true
+# Expected: Not found (removed by convert)
+
+# Verify operator is running under OLMv1
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: Running
 ```
 
-#### OLMV1-025: CLI tool — rollback
+#### OLMV1-024: CLI tool — rollback (OLMv1 → OLMv0)
 
-> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
-> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+> **Note:** The rollback command takes the **ClusterExtension name** (`kueue-operator-migrate`),
+> NOT the operator name. The `--acknowledge-installed` flag is required.
+> CLI binary built from `library-olm` main branch; official release via
+> [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) pending.
 
 ```bash
-# BLOCKED — tool not available in oc 5.1.0
-# When available, run:
-# oc adm migrate-operators-v0-to-v1 rollback \
-#   --subscription-namespace=openshift-kueue-operator \
-#   --subscription-name=kueue-operator
-#
-# Expected: OLMv0 resources are restored
+# Precondition: OLMV1-023 convert has been completed
+oc get clusterextension kueue-operator-migrate
+# Expected: ClusterExtension exists (created by convert)
+
+# Run the CLI rollback command (~12 seconds)
+# Note: uses the ClusterExtension name, NOT the operator package name
+migrate-operators-v0-to-v1 rollback kueue-operator-migrate \
+  -n openshift-kueue-operator \
+  --acknowledge-installed
+
+# Expected: The tool restores OLMv0 resources:
+# 1. Restores the Subscription
+# 2. Restores the CatalogSource
+# 3. Removes the ClusterExtension
+
+# Verify OLMv0 resources are restored
+oc get subscription -n openshift-kueue-operator kueue-operator
+# Expected: Subscription exists again
+
+oc get catalogsource -n openshift-marketplace
+# Expected: CatalogSource exists
+
+# Verify the ClusterExtension is removed
+oc get clusterextension kueue-operator-migrate 2>&1 || true
+# Expected: Not found (removed by rollback)
+
+# Verify operator is running under OLMv0
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: Running
+```
+
+#### OLMV1-025: CLI tool — re-convert after rollback
+
+> **Note:** This verifies the CLI tool is idempotent after a rollback. Uses the same
+> convert command as OLMV1-023. CLI binary built from `library-olm` main branch;
+> official release via [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+> pending.
+
+```bash
+# Precondition: OLMV1-024 rollback has been completed — operator is back on OLMv0
+oc get subscription -n openshift-kueue-operator kueue-operator
+# Expected: Subscription exists (restored by rollback)
+
+# Re-run the same convert command as OLMV1-023
+migrate-operators-v0-to-v1 convert kueue-operator \
+  -n openshift-kueue-operator
+
+# Verify the ClusterExtension reaches Installed again
+oc wait clusterextension kueue-operator-migrate \
+  --for=condition=Installed --timeout=120s
+
+# Verify OLMv0 resources are removed again
+oc get subscription -n openshift-kueue-operator kueue-operator 2>&1 || true
+# Expected: Not found
+
+# Verify operator is running under OLMv1
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: Running
 ```
 
 #### OLMV1-026: CLI tool — cleanup
 
-> **BLOCKED:** The `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0.
-> Tracking epic: [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
+> **Note:** The cleanup command removes the MigrationTarget CR. This is the final step
+> after a successful convert when rollback is no longer needed. CLI binary built from
+> `library-olm` main branch; official release via
+> [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) pending.
 
 ```bash
-# BLOCKED — tool not available in oc 5.1.0
-# When available, run:
-# oc adm migrate-operators-v0-to-v1 cleanup \
-#   --subscription-namespace=openshift-kueue-operator \
-#   --subscription-name=kueue-operator
-#
-# Expected: Any remaining OLMv0 artifacts (OperatorGroup, old CSVs) are removed
+# Precondition: OLMV1-023 or OLMV1-025 convert has been completed
+oc get clusterextension kueue-operator-migrate
+# Expected: ClusterExtension exists
+
+# Run the CLI cleanup command (~15 seconds)
+migrate-operators-v0-to-v1 cleanup kueue-operator-migrate \
+  -n openshift-kueue-operator
+
+# Expected: MigrationTarget CR is removed
+
+# Verify operator continues to run normally under OLMv1
+oc get clusterextension kueue-operator-migrate
+# Expected: ClusterExtension still exists (cleanup only removes MigrationTarget)
+
+oc get pods -n openshift-kueue-operator -l name=openshift-kueue-operator
+# Expected: Running
 ```
 
-#### OLMV1-027: AllNamespaces install mode preservation
+#### OLMV1-027: AllNamespaces install mode preservation and OperatorGroup behavior
+
+> **Note:** After a CLI `convert` (OLMV1-023), the OperatorGroup **remains** by default.
+> Pass `--delete-operatorgroup` to the `convert` command to remove it. This is by design —
+> the OperatorGroup is not harmful, just unnecessary for OLMv1.
+>
+> After a manual migration (OLMV1-021), the OperatorGroup does not exist because it was
+> explicitly deleted in Step 2.
 
 ```bash
-# After migration (OLMV1-021 or OLMV1-024), verify install mode
+# After migration (OLMV1-021 or OLMV1-023), verify install mode
 
-# Verify no OperatorGroup exists (OLMv1 does not use OperatorGroups)
+# Check OperatorGroup status:
+# - After manual migration (OLMV1-021): No OperatorGroup expected (explicitly deleted)
+# - After CLI convert (OLMV1-023): OperatorGroup remains unless --delete-operatorgroup was passed
 oc get operatorgroup -n openshift-kueue-operator
-# Expected: No resources found
+# Expected (manual migration): No resources found
+# Expected (CLI convert without --delete-operatorgroup): OperatorGroup still present (harmless)
 
 # Verify no olm.targetNamespaces annotation is present on the operator deployment
 oc get deployment -n openshift-kueue-operator -o yaml | grep olm.targetNamespaces || echo "No olm.targetNamespaces annotation found"
@@ -1282,23 +1392,23 @@ oc get pods -n "$OLMV0_NS" -l name=openshift-kueue-operator
 
 ## Pass/Fail Criteria
 
-- **All scoped scenarios (OLMV1-001 through OLMV1-028) must be executed and pass**, except those explicitly marked as BLOCKED (OLMV1-023 through OLMV1-026, pending migration CLI tool — [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693))
+- **All scoped scenarios (OLMV1-001 through OLMV1-028) must be executed and pass**
 - No critical or major defects remain open against any executed scenario
 - The periodic Prow job `test-e2e-upstream-olmv1-5-1` passes consistently, confirming OLMv1-installed operator functionality
-- BLOCKED scenarios (OLMV1-023 through OLMV1-026) are unblocked and executed when the migration CLI tool ships
+- CLI migration scenarios (OLMV1-023 through OLMV1-026) use the `migrate-operators-v0-to-v1` binary built from `library-olm` main branch; these scenarios should be re-validated when the official release ships via [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693)
 
 ## Risks
 
 | Risk | Impact |
 |------|--------|
 | OLMv1 console UI is TechPreview and may change between OCP releases | Console verification tests (OLMV1-011 through OLMV1-013) may need updates as the UI evolves; test selectors and navigation paths may break |
-| `migrate-operators-v0-to-v1` CLI tool does not exist in `oc` 5.1.0 | Migration tests (OLMV1-023 through OLMV1-026) are BLOCKED until the tool ships; tracking epic [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) |
+| `migrate-operators-v0-to-v1` CLI tool not yet in an official release | **Partially mitigated:** The CLI binary is available from `library-olm` main branch and has been validated (OLMV1-023 through OLMV1-026). The official release via [OCPSTRAT-2693](https://redhat.atlassian.net/browse/OCPSTRAT-2693) is still pending; behavior may change between the main-branch build and the official release |
 | Version resolution without explicit pinning is non-deterministic | OLMV1-005 may resolve to different versions depending on catalog content and timing, making reproducibility difficult |
 | Catalog FBC image availability for older versions | Upgrade tests (OLMV1-014 through OLMV1-016) require multiple operator versions available in the catalog; if older FBC images are pruned, upgrade path testing becomes limited |
 | OLMv1 API surface is evolving between OCP 5.0 and 5.1 | Field deprecations (e.g., `spec.serviceAccount`) and behavioral changes may require test plan updates for each OCP release |
 | Disconnected and Hypershift environments not covered in initial plan | These environments are deferred; if OLMv1 behavior differs in disconnected or HCP clusters, gaps will not be caught until follow-up testing |
 | `SingleNamespace` mode removal in OCP 5.1 | Operators previously installed with `SingleNamespace` mode must be migrated to `AllNamespaces`; this migration path is not separately tested |
 | `TechPreviewNoUpgrade` requirement for console testing | Clusters with TechPreview enabled cannot be upgraded, limiting the ability to test upgrade paths that span OCP versions |
-| Uninstall ordering and finalizers | Deleting the ClusterExtension before cleaning up the Kueue CR and workloads causes a stuck finalizer (OLMV1-009b); users must follow the correct uninstall order or perform recovery |
+| Uninstall ordering and finalizers | Deleting the ClusterExtension before cleaning up the Kueue CR removes the extension immediately but strands the `kueue.openshift.io/finalizer` on the CR (OLMV1-009b); the CR and CRD stay in Terminating state. Recovery requires patching the finalizer away: `oc patch kueue cluster --type=merge -p '{"metadata":{"finalizers":null}}'`. Users must follow the correct uninstall order (workloads → CR → ClusterExtension) or perform this recovery |
 | Migration adoption — ObjectCollision | During OLMv0→OLMv1 migration, pre-existing objects (CRDs, RBAC, namespace) may collide with OLMv1-managed objects, requiring manual deletion of colliding resources from ClusterObjectSet status |
 | OLM-managed namespace deleted on uninstall | When `spec.namespace` is omitted from the ClusterExtension, OLM owns the namespace and deletes it on uninstall, potentially removing user-created resources in that namespace |
