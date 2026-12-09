@@ -48,6 +48,8 @@ Key behavioral differences from OLMv0 that require testing:
 5. **Uninstall behavior**: Deleting the `ClusterExtension` removes only OLM-owned objects: operator deployment, `kueues.kueue.openshift.io` CRD, and associated RBAC. Operand-created `kueue.x-k8s.io` CRDs remain. The namespace is removed if OLM-managed (i.e., created by OLM when `spec.namespace` was omitted); explicitly created namespaces are preserved.
 6. **Upgrade controls**: Version upgrades are controlled via `spec.source.catalog.version` patching with `upgradeConstraintPolicy` (`CatalogProvided` default or `SelfCertified`) and CRD upgrade safety enforcement (`spec.install.preflight.crdUpgradeSafety.enforcement`: `None` or `Strict`).
 7. **Migration path**: Existing OLMv0 installations must be migrated either manually (removing OLMv0 resources and creating OLMv1 equivalents) or via the `migrate-operators-v0-to-v1` CLI tool.
+8. **Bundle compatibility**: The kueue-operator CSV declares only the `AllNamespaces` install mode and contains no `dependencies`, `apiservicedefinitions`, `webhookdefinitions`, or `OperatorConditions`. OLMv1 validates install mode, dependencies, API services, and webhooks at install time (OperatorConditions are never checked by OLMv1). These properties can be verified with grep assertions on the CSV to catch future bundle changes that could break OLMv1 compatibility (see OLMV1-001b).
+9. **cert-manager dependency**: The kueue-operator bundle references cert-manager resources for TLS certificate management. Under OLMv0, cert-manager was resolved automatically via the CSV's `required` field. OLMv1 does not resolve operator dependencies — the Red Hat cert-manager operator (stable-v1 channel) must be installed manually before installing Kueue. If cert-manager is absent, the ClusterExtension still reports `Installed` (OLMv1 does not validate runtime dependencies), but the Kueue CR will fail to reconcile when cert-manager CRDs are missing (see OLMV1-002b).
 
 The OLMv1 console UI ("Cluster extensions" tab) is available as TechPreview per OCPSTRAT-3957 and requires the `TechPreviewNoUpgrade` feature gate.
 
@@ -75,7 +77,9 @@ There are no upstream tests for OLMv1 lifecycle management. OLM is an OpenShift-
 | ID | Scenario | What It Validates |
 |----|----------|-------------------|
 | OLMV1-001 | Create ClusterCatalog with FBC image reference (optional — built-in `openshift-redhat-operators` already serves the package) | ClusterCatalog reaches `Serving` status with `lastUnpacked` timestamp; if used alongside built-in catalog, pin resolution via `spec.source.catalog.selector.matchLabels` |
+| OLMV1-001b | Verify kueue-operator bundle CSV compatibility with OLMv1 | CSV declares only `AllNamespaces` install mode and contains no `dependencies`, `apiservicedefinitions`, `webhookdefinitions`, or `OperatorConditions` — properties that OLMv1 checks (or ignores) at install time |
 | OLMV1-002 | Create ClusterExtension with explicit namespace and version | Kueue operator installs into the specified pre-existing namespace with the pinned version; ClusterExtension reaches `Installed` condition |
+| OLMV1-002b | Install Kueue via ClusterExtension WITHOUT cert-manager (negative test) | ClusterExtension reaches `Installed` (OLMv1 does not check dependencies), but Kueue CR reports dependency failure when cert-manager CRDs are missing; documents the behavior change from OLMv0 |
 | OLMV1-003 | Verify operator deployment and CRDs after OLMv1 install | Kueue operator pod is running, `Kueue` CRD is registered, and creating a `Kueue` CR (`metadata.name: cluster`) succeeds |
 | OLMV1-004 | Install without explicit `spec.namespace` — OLM-managed namespace from bundle metadata | When `spec.namespace` is omitted, OLM creates `openshift-kueue-operator` from bundle metadata with `olm.operatorframework.io/owner-name` label; namespace is deleted on uninstall. Negative case: pre-existing namespace causes `ObjectCollision` |
 | OLMV1-005 | Install without explicit `spec.source.catalog.version` resolves to highest allowed version | Without version pinning, OLMv1 resolves to the highest allowed version from the catalog |
@@ -167,6 +171,37 @@ Testing-related work items for OLMv1 lifecycle management — test planning, aut
 oc get clusterversion
 oc get featuregate cluster -o jsonpath='{.spec.featureSet}'
 # Expected: TechPreviewNoUpgrade
+
+# Install the Red Hat cert-manager operator (stable-v1 channel).
+# OLMv1 does not resolve operator dependencies automatically — unlike OLMv0,
+# which pulled in cert-manager via the CSV's `required` field.
+# cert-manager must be installed before the Kueue operator.
+oc create namespace cert-manager-operator --dry-run=client -o yaml | oc apply -f -
+
+oc apply -f - <<EOF
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: openshift-cert-manager-operator
+spec:
+  namespace: cert-manager-operator
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: openshift-cert-manager-operator
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
+EOF
+
+oc wait clusterextension openshift-cert-manager-operator \
+  --for=condition=Installed --timeout=300s
+
+# Verify cert-manager CRDs are available
+oc get crd certificates.cert-manager.io
+oc get crd issuers.cert-manager.io
+# Expected: Both CRDs exist
 ```
 
 #### OLMV1-001: Create ClusterCatalog
@@ -203,6 +238,51 @@ oc get clustercatalog kueue-catalog -o jsonpath='{.status.lastUnpacked}'
 oc delete clustercatalog kueue-catalog
 ```
 
+#### OLMV1-001b: Verify bundle CSV compatibility with OLMv1
+
+> **Purpose:** The kueue-operator bundle must declare only `AllNamespaces` install mode
+> and contain no `dependencies`, `apiservicedefinitions`, `webhookdefinitions`, or
+> `OperatorConditions` in its CSV. OLMv1 validates install mode, dependencies, API services,
+> and webhooks at install time (OperatorConditions are never checked). These grep assertions
+> catch future bundle changes that could break OLMv1 compatibility.
+
+```bash
+# Render the kueue-operator bundle metadata from the catalog
+# Use the built-in openshift-redhat-operators catalog
+CATALOG_URL=$(oc get clustercatalog openshift-redhat-operators \
+  -o jsonpath='{.status.urls.base}')
+
+# Extract the latest kueue-operator bundle's CSV properties
+BUNDLE_CSV=$(curl -sk "${CATALOG_URL}/api/v1/all" | \
+  jq -r '[.[] | select(.schema == "olm.bundle" and .package == "kueue-operator")] | last | .properties[] | select(.type == "olm.csv.metadata") | .value')
+
+# Verify AllNamespaces is the only supported install mode
+echo "$BUNDLE_CSV" | jq -e '.installModes[] | select(.supported == true and .type == "AllNamespaces")'
+# Expected: match found
+
+echo "$BUNDLE_CSV" | jq -e '[.installModes[] | select(.supported == true)] | length == 1'
+# Expected: true (only AllNamespaces is supported)
+
+# Verify no required dependencies (OLMv1 checks these at install time)
+echo "$BUNDLE_CSV" | jq -e '.apiservicedefinitions == {} or .apiservicedefinitions == null'
+# Expected: true (no API service definitions)
+
+# Alternative: grep the rendered bundle for absence of dependency/webhook declarations
+curl -sk "${CATALOG_URL}/api/v1/all" | \
+  jq -r '[.[] | select(.schema == "olm.bundle" and .package == "kueue-operator")] | last' | \
+  grep -c '"olm.package.required"' || echo "No package dependencies declared (expected)"
+# Expected: 0 or "No package dependencies declared"
+
+curl -sk "${CATALOG_URL}/api/v1/all" | \
+  jq -r '[.[] | select(.schema == "olm.bundle" and .package == "kueue-operator")] | last' | \
+  grep -c '"olm.webhookdefinitions"' || echo "No webhook definitions declared (expected)"
+# Expected: 0 or "No webhook definitions declared"
+
+# Verify no OperatorConditions (OLMv1 never checks these, but verify none exist)
+oc get operatorcondition -n openshift-kueue-operator 2>&1 || true
+# Expected: No resources found or resource type not recognized
+```
+
 #### OLMV1-002: Create namespace and install with explicit version
 
 ```bash
@@ -237,6 +317,107 @@ oc wait clusterextension kueue-operator \
 oc get clusterextension kueue-operator \
   -o jsonpath='{.status.install.bundle.version}'
 # Expected: 1.5.1
+```
+
+#### OLMV1-002b: Install WITHOUT cert-manager — dependency failure (negative test)
+
+> **Purpose:** OLMv1 does not resolve operator dependencies automatically. Under OLMv0,
+> cert-manager was pulled in via the CSV's `required` field. With OLMv1, if a user forgets
+> to install cert-manager before Kueue, the ClusterExtension still reports `Installed`
+> (OLMv1 does not validate runtime dependencies), but the Kueue CR will fail to reconcile
+> because cert-manager CRDs are missing. This is a behavior change from OLMv0 that users
+> will encounter.
+
+```bash
+# Precondition: cert-manager is NOT installed
+# Remove cert-manager if present from a previous test
+oc delete clusterextension openshift-cert-manager-operator --ignore-not-found
+oc delete clusterextension kueue-operator --ignore-not-found
+
+# Wait for cert-manager CRDs to be removed
+sleep 15
+oc get crd certificates.cert-manager.io 2>&1 || true
+# Expected: Not found (cert-manager is not installed)
+
+# Create namespace and install Kueue WITHOUT cert-manager
+oc create namespace openshift-kueue-operator --dry-run=client -o yaml | oc apply -f -
+
+oc apply -f - <<EOF
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: kueue-operator
+spec:
+  namespace: openshift-kueue-operator
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: kueue-operator
+      version: "1.5.1"
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
+EOF
+
+# OLMv1 does NOT check dependencies — the ClusterExtension reaches Installed
+oc wait clusterextension kueue-operator \
+  --for=condition=Installed --timeout=300s
+# Expected: Condition met — OLMv1 reports Installed even without cert-manager
+
+# Now create the Kueue CR — this is where the dependency failure surfaces
+oc apply -f - <<EOF
+apiVersion: kueue.openshift.io/v1
+kind: Kueue
+metadata:
+  name: cluster
+spec:
+  managementState: Managed
+  config:
+    integrations:
+      frameworks:
+        - BatchJob
+EOF
+
+# The Kueue CR will fail to reconcile — cert-manager CRDs are missing
+sleep 30
+oc get kueue cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'
+# Expected: False or empty — the operator cannot create Certificate/Issuer resources
+
+oc get kueue cluster -o jsonpath='{.status.conditions[?(@.type=="Degraded")]}'
+# Expected: Degraded condition present, message references missing cert-manager resources
+
+# Document the error for users: this is what happens when cert-manager is forgotten
+oc get kueue cluster -o yaml
+# Note: Under OLMv0, this scenario was impossible because OLM resolved the cert-manager
+# dependency automatically. With OLMv1, users must install cert-manager manually first.
+
+# Clean up
+oc delete kueue cluster --ignore-not-found --timeout=30s || \
+  oc patch kueue cluster --type=merge -p '{"metadata":{"finalizers":null}}'
+oc delete clusterextension kueue-operator --ignore-not-found
+
+# Re-install cert-manager for subsequent tests (see Prerequisites)
+oc create namespace cert-manager-operator --dry-run=client -o yaml | oc apply -f -
+oc apply -f - <<EOF
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: openshift-cert-manager-operator
+spec:
+  namespace: cert-manager-operator
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: openshift-cert-manager-operator
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
+EOF
+
+oc wait clusterextension openshift-cert-manager-operator \
+  --for=condition=Installed --timeout=300s
 ```
 
 #### OLMV1-003: Verify operator deployment and CRDs
