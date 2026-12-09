@@ -456,6 +456,7 @@ type GangScheduling struct {
 	// When set to ByWorkload, this means each workload is processed and considered
 	// for admission as a single unit.
 	// Where workloads do not become ready over time, the entire workload may then be evicted and retried at a later time.
+	// ByWorkload enables per-workload wait-for-pods-ready timeout overrides.
 	// When set to ByWorkloadDefaults, this means each workload is processed and considered
 	// for admission as a single unit, with the default values of the byWorkload field.
 	// None means gang scheduling sets a really high admission timeout and does not block admission, which effectively disables gang scheduling.
@@ -499,6 +500,16 @@ type ByWorkload struct {
 	// +kubebuilder:validation:Maximum=86400
 	// +optional
 	TimeoutSeconds int32 `json:"timeoutSeconds,omitempty"`
+
+	// maxTimeoutOnWorkloadSeconds is the upper bound for per-workload timeoutSeconds and
+	// recoveryTimeoutSeconds overrides set through the `kueue.x-k8s.io/wait-for-pods-ready` annotation.
+	// The value must be between 1 and 86400 (one day in seconds).
+	// When omitted, this means no opinion and the operator is left to choose a reasonable default, which is subject to change over time.
+	// The current default is 7200 seconds (two hours).
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=86400
+	// +optional
+	MaxTimeoutOnWorkloadSeconds int32 `json:"maxTimeoutOnWorkloadSeconds,omitempty"`
 
 	// recoveryTimeoutSeconds is the maximum time allowed for a running Workload to recover
 	// after its pods transition to PodsReady=false, for example when a Pod fails and its

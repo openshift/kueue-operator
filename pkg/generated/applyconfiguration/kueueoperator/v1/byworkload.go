@@ -46,6 +46,12 @@ type ByWorkloadApplyConfiguration struct {
 	// When omitted, this means no opinion and the operator is left to choose a reasonable default, which is subject to change over time.
 	// The current default is 1800 seconds.
 	TimeoutSeconds *int32 `json:"timeoutSeconds,omitempty"`
+	// maxTimeoutOnWorkloadSeconds is the upper bound for per-workload timeoutSeconds and
+	// recoveryTimeoutSeconds overrides set through the `kueue.x-k8s.io/wait-for-pods-ready` annotation.
+	// The value must be between 1 and 86400 (one day in seconds).
+	// When omitted, this means no opinion and the operator is left to choose a reasonable default, which is subject to change over time.
+	// The current default is 7200 seconds (two hours).
+	MaxTimeoutOnWorkloadSeconds *int32 `json:"maxTimeoutOnWorkloadSeconds,omitempty"`
 	// recoveryTimeoutSeconds is the maximum time allowed for a running Workload to recover
 	// after its pods transition to PodsReady=false, for example when a Pod fails and its
 	// replacement has not yet been scheduled.
@@ -78,6 +84,14 @@ func (b *ByWorkloadApplyConfiguration) WithAdmission(value kueueoperatorv1.GangS
 // If called multiple times, the TimeoutSeconds field is set to the value of the last call.
 func (b *ByWorkloadApplyConfiguration) WithTimeoutSeconds(value int32) *ByWorkloadApplyConfiguration {
 	b.TimeoutSeconds = &value
+	return b
+}
+
+// WithMaxTimeoutOnWorkloadSeconds sets the MaxTimeoutOnWorkloadSeconds field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the MaxTimeoutOnWorkloadSeconds field is set to the value of the last call.
+func (b *ByWorkloadApplyConfiguration) WithMaxTimeoutOnWorkloadSeconds(value int32) *ByWorkloadApplyConfiguration {
+	b.MaxTimeoutOnWorkloadSeconds = &value
 	return b
 }
 
