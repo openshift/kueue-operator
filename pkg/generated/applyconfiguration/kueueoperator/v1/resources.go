@@ -24,7 +24,10 @@ package v1
 type ResourcesApplyConfiguration struct {
 	// deviceClassMappings defines mappings from Kubernetes DeviceClass names
 	// to Kueue resource names for DRA quota tracking in ClusterQueues.
-	// Each DeviceClass name can only appear in one mapping.
+	// A DeviceClass name can appear in more than one mapping only when each of
+	// those mappings charges a distinct consumable capacity dimension, which lets
+	// one DeviceClass (for example, gpu.example.com) be tracked as separate quota
+	// resources such as gpu.memory and gpu.compute.
 	// deviceClassMappings is limited to a maximum of 16 items.
 	DeviceClassMappings []DeviceClassMappingApplyConfiguration `json:"deviceClassMappings,omitempty"`
 }

@@ -57,10 +57,11 @@ type DeviceClassMappingApplyConfiguration struct {
 	// The operator automatically enables the KueueDRAIntegrationConsumableCapacity
 	// feature gate for Capacity sources when the Kubernetes
 	// DRAConsumableCapacity feature gate is enabled.
-	// Limited to one source per mapping in this release. Future releases may support
-	// multiple capacity sources per mapping to enable multi-dimensional quota accounting
-	// (e.g., tracking both GPU memory and compute cores as separate dimensions within a
-	// single resource pool, as described in KEP-2941).
+	// Limited to one source per mapping. Multi-dimensional quota accounting
+	// (KEP-2941) is expressed with one mapping per dimension: repeat the DeviceClass
+	// in several mappings, each with its own Capacity source name (for example memory
+	// and compute), which yields separate quota resources such as gpu.memory and
+	// gpu.compute for the same gpu.example.com.
 	Sources []DeviceClassSourceConfigApplyConfiguration `json:"sources,omitempty"`
 }
 

@@ -225,6 +225,7 @@ func buildResources(resources kueue.Resources, draAPIsAvailable, draConsumableCa
 	}
 
 	mappings := make([]configapi.DeviceClassMapping, 0, len(resources.DeviceClassMappings))
+	renderedDeviceClasses := make(map[corev1.ResourceName]struct{})
 
 	for _, m := range resources.DeviceClassMappings {
 		deviceClassNames := make([]corev1.ResourceName, 0, len(m.DeviceClassNames))
@@ -272,6 +273,28 @@ func buildResources(resources kueue.Resources, draAPIsAvailable, draConsumableCa
 				}
 				mapping.Sources = append(mapping.Sources, source)
 			}
+		}
+
+		// A mapping whose only sources are dropped (Capacity sources when the
+		// DRAConsumableCapacity gate is disabled) turns into a device-count
+		// mapping. Kueue rejects two device-count mappings covering the same
+		// DeviceClass, so each DeviceClass stays on the first mapping that
+		// renders it.
+		if len(mapping.Sources) == 0 {
+			kept := mapping.DeviceClassNames[:0]
+			for _, name := range mapping.DeviceClassNames {
+				if _, rendered := renderedDeviceClasses[name]; !rendered {
+					kept = append(kept, name)
+				}
+			}
+			mapping.DeviceClassNames = kept
+			if len(mapping.DeviceClassNames) == 0 {
+				continue
+			}
+		}
+
+		for _, name := range mapping.DeviceClassNames {
+			renderedDeviceClasses[name] = struct{}{}
 		}
 
 		mappings = append(mappings, mapping)

@@ -27,7 +27,7 @@
 | Upstream Kueue docs | [Counter-based vs Capacity-based Quota](https://github.com/kubernetes-sigs/kueue/blob/main/site/content/en/docs/concepts/dynamic_resource_allocation.md#counter-based-vs-capacity-based-quota) |
 | Upstream Kueue tests | [PR #13274](https://github.com/kubernetes-sigs/kueue/pull/13274) (consumable capacity quota accounting) |
 | Upstream Kueue implementation | [PR #13152](https://github.com/kubernetes-sigs/kueue/pull/13152) |
-| Downstream operator tests | [#2546](https://github.com/openshift/kueue-operator/pull/2546) (CRD, config rendering, controller unit tests); [#2687](https://github.com/openshift/kueue-operator/pull/2687) (DE1, DE2, DE9); [#2690](https://github.com/openshift/kueue-operator/pull/2690) (DE3–DE8) |
+| Downstream operator tests | [#2546](https://github.com/openshift/kueue-operator/pull/2546) (CRD, config rendering, controller unit tests); [#2687](https://github.com/openshift/kueue-operator/pull/2687) (DE1, DE2, DE9); [#2690](https://github.com/openshift/kueue-operator/pull/2690) (DE3–DE8); [#3229](https://github.com/openshift/kueue-operator/pull/3229) (one DeviceClass mapped to several Capacity dimensions: DU7–DU8, DC9–DC10, DE10–DE11) |
 | Partitionable Devices reference | [PR #2069](https://github.com/openshift/kueue-operator/pull/2069) (operator integration) |
 | **Bugs** | [#14846](https://github.com/kubernetes-sigs/kueue/issues/14846) (closed by [#14951](https://github.com/kubernetes-sigs/kueue/pull/14951)) — `validateQualifiedName` silently accepted multi-slash capacity names (e.g. `a/b/c`); covered by upstream C3 |
 
@@ -75,14 +75,14 @@ Upstream tests comprehensively validate **generic Kueue scheduling and quota sem
 
 Downstream tests validate **operator-specific and OpenShift-specific wiring**:
 
-**Unit Tests (DU1–DU6):** Config rendering for single and multiple Capacity mappings, feature-gate wiring across mappings, Counter compatibility, source detection, and Capacity source filtering when its gate is disabled
-**CEL Validation (DC1–DC8):** Downstream API rejects malformed Capacity source configurations before rendering
+**Unit Tests (DU1–DU8):** Config rendering for single and multiple Capacity mappings, several Capacity dimensions of one DeviceClass, feature-gate wiring across mappings, Counter compatibility, source detection, Capacity source filtering when its gate is disabled, and the device-class trim that keeps the rendered config valid
+**CEL Validation (DC1–DC10):** Downstream API rejects malformed Capacity source configurations and overlapping DeviceClass mappings before rendering, and accepts several Capacity dimensions of one DeviceClass
 **Controller Unit Tests (DI1–DI2):** Dependency/version detection and missing-dependency reporting
-**E2E / Manual Tests (DE1–DE9):** Operator-managed install, live ConfigMap verification, workload charging, count multiplication, inadmissibility, sharing, quota exhaustion, runtime update, and unsupported-version handling
+**E2E / Manual Tests (DE1–DE11):** Operator-managed install, live ConfigMap verification, workload charging, count multiplication, inadmissibility, sharing, quota exhaustion, runtime update, unsupported-version handling, unrequested-dimension default charging, and single-dimension exhaustion
 **Optional Phase 2 (DOPT1–DOPT4):** Lower-priority lifecycle, metrics, and upgrade coverage
 **E2E via Upstream Leverage (upstream E1–E7):** Upstream `test/e2e/dra/capacity` runs in downstream periodic Prow jobs with stable execution validated (OCPKUEUE-847), proving operator-managed Kueue passes the same quota/admission/sharing tests on OCP
 
-**PR Status:** [#2546](https://github.com/openshift/kueue-operator/pull/2546) implements downstream unit/CEL/controller tests. [#2687](https://github.com/openshift/kueue-operator/pull/2687) implements DE1, DE2, and DE9; [#2690](https://github.com/openshift/kueue-operator/pull/2690) implements DE3–DE8. [#2666](https://github.com/openshift/kueue-operator/pull/2666) enables the upstream capacity suite in the downstream runner; recurring downstream periodic Prow execution is configured and stable execution has been validated as part of OCPKUEUE-847.
+**PR Status:** [#2546](https://github.com/openshift/kueue-operator/pull/2546) implements downstream unit/CEL/controller tests. [#2687](https://github.com/openshift/kueue-operator/pull/2687) implements DE1, DE2, and DE9; [#2690](https://github.com/openshift/kueue-operator/pull/2690) implements DE3–DE8; [#3229](https://github.com/openshift/kueue-operator/pull/3229) adds DU7–DU8, DC9–DC10 and DE10–DE11 for multi-dimension Capacity mappings. [#2666](https://github.com/openshift/kueue-operator/pull/2666) enables the upstream capacity suite in the downstream runner; recurring downstream periodic Prow execution is configured and stable execution has been validated as part of OCPKUEUE-847.
 
 ---
 
@@ -160,9 +160,9 @@ The same e2e suite is invoked on each versioned Prow job (4.18–5.0). Specs `Sk
 
 | OCP version | Kubernetes | DRA APIs | E2E specs |
 |-------------|------------|----------|-----------|
-| 4.18–4.20 | 1.31–1.33 | absent | **DE9** asserts the DRA missing-dependency message; DE1–DE8 `Skip` |
-| 4.21–4.22 | 1.34–1.35 | present | **DE9** asserts the Consumable Capacity missing-dependency message; DE1–DE8 `Skip` |
-| 4.23, 5.0+ | 1.36+ | present | **DE1–DE8**; DE9 `Skip` |
+| 4.18–4.20 | 1.31–1.33 | absent | **DE9** asserts the DRA missing-dependency message; DE1–DE8 and DE10–DE11 `Skip` |
+| 4.21–4.22 | 1.34–1.35 | present | **DE9** asserts the Consumable Capacity missing-dependency message; DE1–DE8 and DE10–DE11 `Skip` |
+| 4.23, 5.0+ | 1.36+ | present | **DE1–DE8, DE10–DE11**; DE9 `Skip` |
 
 #### Unit Tests (Operator Logic / Config Rendering)
 
@@ -178,6 +178,8 @@ Locations:
 | DU4 | Generic DRA source detection helper distinguishes source types | `HasSourceOfType(resources, sourceType)` returns true only when a source matching the requested Capacity or Counter type is configured | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546) |
 | DU5 | Capacity source skipped when gate is disabled | When `draConsumableCapacityEnabled` is false, a configured Capacity source is not rendered into the ConfigMap, preventing upstream from rejecting the ungated source | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546) |
 | DU6 | Multiple mappings, each with one Capacity source | Two mappings on distinct device classes (`gpu.memory` / `memory` and `gpu.compute` / `compute`), each with one Capacity source, render with their names, drivers, and CEL selectors intact and in order; the consumable-capacity feature gate is enabled | Implemented in [#2794](https://github.com/openshift/kueue-operator/pull/2794) ([OCPKUEUE-891](https://redhat.atlassian.net/browse/OCPKUEUE-891)) |
+| DU7 | One DeviceClass mapped to several Capacity dimensions | One device class in two mappings, each with its own Capacity source name (`gpu.memory` / `memory`, `gpu.compute` / `compute`), renders both mappings with their dimension names, drivers, and CEL selectors intact | Implemented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
+| DU8 | Shared DeviceClass trimmed when the consumable-capacity gate is disabled | With `draConsumableCapacityEnabled=false` the Capacity sources are dropped, so the first mapping keeps the shared device class and a later mapping keeps only its not-yet-rendered device classes; a mapping left with none is dropped. Prevents two device-count mappings covering one DeviceClass, which Kueue rejects | Implemented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
 
 #### CEL / CRD Validation Tests
 
@@ -192,8 +194,10 @@ Location:
 | DC4 | Capacity/Counter union rules enforced | `type: Capacity` requires `capacity` and forbids `counter`; `type: Counter` requires `counter` and forbids `capacity` | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546) |
 | DC5 | Capacity required fields and names validated | Empty `capacity.name`, invalid qualified dimension names, and invalid `capacity.driver` values are rejected | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546) |
 | DC6 | Device selector validation enforced | Invalid `deviceSelector.type` and empty CEL expression are rejected | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546) |
-| DC7 | Single source per mapping enforced | `MaxItems=1` is a deliberate limitation for this release ([#2546](https://github.com/openshift/kueue-operator/pull/2546) API godoc, [KEP-2941](https://github.com/kubernetes-sigs/kueue/blob/main/keps/2941-DRA/README.md)). Multi-dimensional quota (multiple capacity sources on one mapping, e.g. GPU memory and compute) is out of scope until a later release. CEL rejects a second Capacity source. | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546) |
+| DC7 | Single source per mapping enforced | `MaxItems=1` is a deliberate limitation ([#2546](https://github.com/openshift/kueue-operator/pull/2546) API godoc, [KEP-2941](https://github.com/kubernetes-sigs/kueue/blob/main/keps/2941-DRA/README.md)). Multi-dimensional quota is expressed as one mapping per dimension, not as several sources inside one mapping; a second source on the same mapping stays rejected. | Implemented in [#2546](https://github.com/openshift/kueue-operator/pull/2546); one-mapping-per-dimension documented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
 | DC8 | Mixed Counter + Capacity on one mapping rejected | `MaxItems=1` rejects a mapping that has both a Counter source and a Capacity source. Those use different `listMapKey=type` values, so this hits `MaxItems` rather than a duplicate map key. The error identifies the `sources` field and single-item limit. | Implemented in [#2794](https://github.com/openshift/kueue-operator/pull/2794) ([OCPKUEUE-875](https://redhat.atlassian.net/browse/OCPKUEUE-875)) |
+| DC9 | One DeviceClass with distinct Capacity names accepted | Two mappings for one device class, each with its own Capacity source name, are accepted; this is the shape that lets one device class back two quota resources | Implemented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
+| DC10 | Duplicate dimensions and mixed-source overlaps rejected | A repeated Capacity source name, two overlapping mappings without sources, and a Counter mapping split from a Capacity mapping for the same device class are rejected with the distinct-Capacity-source-name message | Implemented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
 
 #### Controller Unit Tests
 
@@ -212,7 +216,7 @@ These are `go test` helpers with no cluster. DI1 fakes a Kubernetes minor; DI2 p
 Location:
 - `test/e2e/e2e_dra_consumable_capacity_test.go`
 
-E2E scenarios (DE1–DE9) are implemented in [#2687](https://github.com/openshift/kueue-operator/pull/2687) and [#2690](https://github.com/openshift/kueue-operator/pull/2690). The versioned Prow jobs run the same suite; specs `Skip` per the version matrix above.
+E2E scenarios (DE1–DE9) are implemented in [#2687](https://github.com/openshift/kueue-operator/pull/2687) and [#2690](https://github.com/openshift/kueue-operator/pull/2690); DE10–DE11 in [#3229](https://github.com/openshift/kueue-operator/pull/3229). The versioned Prow jobs run the same suite; specs `Skip` per the version matrix above.
 
 | ID | Scenario | What It Validates | Status |
 |----|----------|-------------------|--------|
@@ -225,6 +229,8 @@ E2E scenarios (DE1–DE9) are implemented in [#2687](https://github.com/openshif
 | DE7 | Capacity quota exhaustion blocks admission | ClusterQueue quota is lower than the computed capacity charge; workload remains pending with `QuotaReserved=False` and an insufficient-quota message | Implemented in [#2690](https://github.com/openshift/kueue-operator/pull/2690) |
 | DE8 | Runtime CR update adding Capacity rolls controller | Adding Capacity config to an existing Kueue CR refreshes the ConfigMap and recovers controller readiness | Implemented in [#2690](https://github.com/openshift/kueue-operator/pull/2690) |
 | DE9 | Unsupported cluster reports missing dependency without crashlooping the operand | Apply a Capacity source. Operator reports `Degraded=True`, `Reason=MissingDependencies`. The condition message contains the band-specific string below. `kueue-controller-manager` stays Available (not CrashLoopBackOff). Skip on 4.23/5.0+. | Implemented in [#2687](https://github.com/openshift/kueue-operator/pull/2687) |
+| DE10 | Unrequested dimension charged at the device RequestPolicy default | With one device class mapped to `gpu.memory` and `gpu.compute`, a ResourceClaimTemplate that requests only `memory: 20Gi` is admitted and charged `gpu.memory=20Gi` plus `gpu.compute` at the value the driver publishes as the request-policy default (100); both ClusterQueue reservations match | Implemented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
+| DE11 | One exhausted dimension keeps the workload pending | ClusterQueue quotes `gpu.compute` at the device default; the first Job consumes all of it, a second Job needs compute while `gpu.memory` still has room and stays pending with an insufficient-quota message naming `gpu.compute`; deleting the first Job admits the second with both dimensions charged | Implemented in [#3229](https://github.com/openshift/kueue-operator/pull/3229) |
 
 DE9 expected `Degraded` message substrings (from [#2546](https://github.com/openshift/kueue-operator/pull/2546)):
 
@@ -241,18 +247,16 @@ The operator wraps those strings as `Please install the following on your cluste
 
 | Scenario | Reason |
 |----------|--------|
-| Exhaustive invalid field combinations | Covered by downstream Capacity source validation (DC1–DC8); CEL schema catches most invalid states |
+| Exhaustive invalid field combinations | Covered by downstream Capacity source validation (DC1–DC10); CEL schema catches most invalid states |
 | Boundary variant: single request > available quota | Covered by upstream integration I7 and e2e E5 |
 | Capacity increase unblocking pending workloads | Lower priority; adjacent dynamic-device arrival and requeue behavior is covered by upstream I10 |
-| Duplicate mappings in dimension spec | Validation detail; include only if schema requires uniqueness |
 | Mixed whole-device DRA + consumable capacity in single workload | Lower priority; Counter backward compatibility (downstream DU3) is higher value |
-| Independent dimension tracking (same DeviceClass, different resource names, different mappings) | Deferred to beta per KEP-2941; requires relaxing DeviceClass uniqueness validation; multiple capacity sources currently sum into one quota resource, not tracked independently |
-| Multiple capacity sources per mapping (multi-dimensional quota) | Blocked by the MaxItems=1 release limit documented in DC7 / KEP-2941; Counter + Capacity on one mapping is also impossible under that limit |
+| Multiple capacity sources per mapping (several dimensions inside one mapping) | Blocked by the `MaxItems=1` limit documented in DC7 / KEP-2941; Counter + Capacity on one mapping is also impossible under that limit. Multi-dimensional quota itself is supported as one mapping per dimension (DC9–DC10, DU7–DU8, DE10–DE11) |
 | Downstream e2e matrix: borrowing/preemption/fairsharing | These are generic upstream Kueue semantics; consumable-capacity borrowing is deferred as upstream OPT1, with no downstream duplication planned |
 | Downstream e2e: exhaustion and capacity release | Covered upstream (integration/e2e quota tests); downstream smoke test (DE3) is sufficient |
 | Full uninstall/reinstall cleanup with Capacity CRs | Too broad unless upgrade testing uncovers resource leaks; defer to manual ops |
 | ConfigMap update timeout regression guard | Add only if this issue appears for Consumable Capacity; monitor during E2E |
-| Generated CRD schema regressions | Covered by downstream CEL/API validation (DC1–DC8); upstream OpenAPI schema testing handles schema specifics |
+| Generated CRD schema regressions | Covered by downstream CEL/API validation (DC1–DC10); upstream OpenAPI schema testing handles schema specifics |
 
 ---
 
@@ -261,7 +265,7 @@ The operator wraps those strings as `Please install the following on your cluste
 - **Disconnected**
 - **FIPS**
 - **ARCH:** x86_64, ARM
-- **OCP Versions:** Happy path (DE1–DE8) on 4.23+ and 5.0+ once both carry Kubernetes 1.36+. Fail-closed (DE9) on 4.18–4.22, with different expected messages for 4.18–4.20 vs 4.21–4.22.
+- **OCP Versions:** Happy path (DE1–DE8, DE10–DE11) on 4.23+ and 5.0+ once both carry Kubernetes 1.36+. Fail-closed (DE9) on 4.18–4.22, with different expected messages for 4.18–4.20 vs 4.21–4.22.
 - **Hypershift:** HCP
 
 ---
@@ -287,7 +291,7 @@ The operator wraps those strings as `Please install the following on your cluste
 
 - [x] **Test plan creation and review** — finalize scope, upstream/downstream ownership, and deferred optional scenarios.
 - [x] **Implement downstream unit test suite** — one story covering config rendering, feature-gate wiring, Counter compatibility, source detection, CEL/envtest validation, and controller dependency handling.
-- [x] **Automate downstream e2e tests** — DE1–DE9 implemented in `test/e2e/e2e_dra_consumable_capacity_test.go`.
+- [x] **Automate downstream e2e tests** — DE1–DE11 implemented in `test/e2e/e2e_dra_consumable_capacity_test.go`.
 - [ ] **Remediate testing defects** — fix issues found during manual validation, e2e automation, or CI runs.
 - [x] **Automate and validate recurring Prow CI executions** — runner support and downstream periodic Prow jobs are configured; stable execution of the upstream DRA capacity e2e suite has been validated.
 - [ ] **Write technical documentation and code examples** — provide setup/configuration examples and test results input for the Docs team.
@@ -302,7 +306,7 @@ The operator wraps those strings as `Please install the following on your cluste
 - The operator renders `type: Capacity` to the expected upstream Kueue Configuration `deviceClassMappings[].sources[].capacity` shape and enables `KueueDRAIntegrationConsumableCapacity` only when the cluster dependency is available.
 - Existing Counter/Partitionable Devices configuration and feature-gate behavior continue to work after Capacity support is added.
 - On unsupported clusters, DE9 reports `Degraded=True`, `Reason=MissingDependencies`, with `DRA (Dynamic Resource Allocation) requires Kubernetes 1.34+ (OCP 4.21+)` on 4.18–4.20 or `DRA Consumable Capacity requires Kubernetes 1.36+ (OCP 4.23+) and the DRAConsumableCapacity feature gate to be enabled` on 4.21–4.22, and `kueue-controller-manager` stays Available (does not CrashLoopBackOff from ungated capacity config). **Note:** This requires [#2546](https://github.com/openshift/kueue-operator/pull/2546) to skip rendering capacity sources when the required feature gate cannot be enabled, preventing upstream Kueue from rejecting the configuration.
-- Downstream e2e scenarios DE1–DE9 are tracked in JIRA, implemented, and passing in downstream CI on their applicable OCP version bands (DE1–DE8 on 4.23+/5.0+; DE9 on 4.18–4.22).
+- Downstream e2e scenarios DE1–DE11 are tracked in JIRA, implemented, and passing in downstream CI on their applicable OCP version bands (DE1–DE8 and DE10–DE11 on 4.23+/5.0+; DE9 on 4.18–4.22).
 - The upstream DRA capacity e2e suite (E1–E7 from `test/e2e/dra/capacity`) runs successfully in downstream CI as a recurring periodic Prow job, validating that operator-managed Kueue passes the same quota and admission tests as upstream.
 - Supporting test results and configuration examples are available for the Docs team.
 
