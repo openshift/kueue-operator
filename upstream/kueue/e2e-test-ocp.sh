@@ -128,7 +128,7 @@ function configure_kueue_for_folder() {
     dra/capacity)
       echo "Replacing deviceClassMappings with capacity sources for consumable capacity devices..."
       $OC patch kueue.kueue.openshift.io/cluster --type=merge -p \
-        '{"spec":{"config":{"resources":{"deviceClassMappings":[{"name":"gpu.memory","deviceClassNames":["gpu.example.com"],"sources":[{"type":"Capacity","capacity":{"name":"memory","driver":"gpu.example.com","deviceSelector":{"type":"CEL","cel":{"expression":"device.driver == '"'"'gpu.example.com'"'"'"}}}}]}]}}}}'
+        '{"spec":{"config":{"resources":{"deviceClassMappings":[{"name":"gpu.memory","deviceClassNames":["gpu.example.com"],"sources":[{"type":"Capacity","capacity":{"name":"memory","driver":"gpu.example.com","deviceSelector":{"type":"CEL","cel":{"expression":"device.driver == '"'"'gpu.example.com'"'"'"}}}}]},{"name":"gpu.compute","deviceClassNames":["gpu.example.com"],"sources":[{"type":"Capacity","capacity":{"name":"compute","driver":"gpu.example.com","deviceSelector":{"type":"CEL","cel":{"expression":"device.driver == '"'"'gpu.example.com'"'"'"}}}}]}]}}}}'
       $OC wait kueue.kueue.openshift.io/cluster --for=condition=Available="False" --timeout=120s
       ;;
   esac

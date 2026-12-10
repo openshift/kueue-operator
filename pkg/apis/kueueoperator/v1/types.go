@@ -629,13 +629,16 @@ type Preemption struct {
 type Resources struct {
 	// deviceClassMappings defines mappings from Kubernetes DeviceClass names
 	// to Kueue resource names for DRA quota tracking in ClusterQueues.
-	// Each DeviceClass name can only appear in one mapping.
+	// A DeviceClass name can appear in more than one mapping only when each of
+	// those mappings charges a distinct consumable capacity dimension, which lets
+	// one DeviceClass (for example, gpu.example.com) be tracked as separate quota
+	// resources such as gpu.memory and gpu.compute.
 	// deviceClassMappings is limited to a maximum of 16 items.
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:XValidation:rule="self.all(m1, m1.deviceClassNames.all(d, self.all(m2, m2 == m1 || !m2.deviceClassNames.exists(e, e == d))))",message="each DeviceClass name can only appear in one mapping"
+	// +kubebuilder:validation:XValidation:rule="self.all(m1, self.all(m2, m1 == m2 || !m1.deviceClassNames.exists(d, m2.deviceClassNames.exists(e, e == d)) || (has(m1.sources) && m1.sources.size() > 0 && has(m2.sources) && m2.sources.size() > 0 && m1.sources.all(s1, has(s1.type) && s1.type == 'Capacity' && has(s1.capacity)) && m2.sources.all(s2, has(s2.type) && s2.type == 'Capacity' && has(s2.capacity)) && m1.sources.all(s1, m2.sources.all(s2, s1.capacity.name != s2.capacity.name)))))",message="a DeviceClass name may appear in more than one mapping only when every such mapping uses a distinct Capacity source name"
 	// +optional
 	DeviceClassMappings []DeviceClassMapping `json:"deviceClassMappings,omitempty"`
 }
