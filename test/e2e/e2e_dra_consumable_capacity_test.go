@@ -63,6 +63,13 @@ const (
 	ccTestNamespacePrefix = "kueue-dra-cc-test-"
 	ccLocalQueueName      = "cc-test-queue"
 
+	ccComputeResourceName = "gpu.compute"
+	ccComputeDimension    = "compute"
+	// ccComputeDeviceDefault is the RequestPolicy default that the
+	// dra-example-driver publishes for the compute capacity of every GPU when
+	// it is installed with gpuAllowMultipleAllocations=true.
+	ccComputeDeviceDefault = "100"
+
 	ccFeatureGate = "KueueDRAIntegrationConsumableCapacity"
 
 	ccMissingDependenciesReason = "MissingDependencies"
@@ -313,7 +320,7 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 				DeferCleanup(testutils.CleanUpJob, kubeClient, createdJob3.Namespace, createdJob3.Name)
 
 				By("Verifying the third Workload remains pending without a reservation")
-				verifyConsumableCapacityWorkloadPending(ctx, ns.Name, cq.Name, string(createdJob3.UID))
+				verifyConsumableCapacityWorkloadPending(ctx, ns.Name, cq.Name, string(createdJob3.UID), ccResourceName)
 				expectClusterQueueResourceReservation(ctx, cq.Name, resource.MustParse("40Gi"))
 				Eventually(func() bool {
 					return testutils.IsJobSuspended(ctx, kubeClient, ns.Name, createdJob3.Name)
@@ -358,13 +365,119 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 				DeferCleanup(testutils.CleanUpJob, kubeClient, createdJob.Namespace, createdJob.Name)
 
 				By("Verifying the Workload remains pending without a reservation")
-				verifyConsumableCapacityWorkloadPending(ctx, ns.Name, cq.Name, string(createdJob.UID))
+				verifyConsumableCapacityWorkloadPending(ctx, ns.Name, cq.Name, string(createdJob.UID), ccResourceName)
 				expectClusterQueueResourceReservation(ctx, cq.Name, resource.Quantity{})
 				Eventually(func() bool {
 					return testutils.IsJobSuspended(ctx, kubeClient, ns.Name, createdJob.Name)
 				}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(BeTrue())
 
 				testutils.CleanUpJob(ctx, kubeClient, createdJob.Namespace, createdJob.Name)
+			})
+
+			When("one DeviceClass is mapped to multiple capacity dimensions", Ordered, func() {
+				BeforeAll(func(ctx context.Context) {
+					applyKueueConfig(ctx, ccMultiDimensionConfig(initialKueueInstance.Spec.Config), kubeClient)
+					expectMultiDimensionCapacityRendered(ctx)
+				})
+
+				AfterAll(func(ctx context.Context) {
+					applyKueueConfig(ctx, ccCapacityConfig(initialKueueInstance.Spec.Config), kubeClient)
+				})
+
+				It("charges an unrequested dimension at the device RequestPolicy default", func(ctx context.Context) {
+					kueueClient := clients.UpstreamKueueClient
+					cq, ns := testutils.SetupTestEnv(ctx, kubeClient, kueueClient,
+						ccTestNamespacePrefix, ccLocalQueueName,
+						func(cq *testutils.ClusterQueueWrapper) {
+							cq.WithDRAResource(ccResourceName, "320Gi").
+								WithDRAResource(ccComputeResourceName, "800")
+						})
+
+					By("Creating a ResourceClaimTemplate that requests only the memory dimension")
+					rct := newConsumableCapacityResourceClaimTemplateWithRequests(
+						"cc-memory-only-template", ns.Name, 1, "",
+						map[string]string{ccCapacityDimension: "20Gi"})
+					_, err := kubeClient.ResourceV1().ResourceClaimTemplates(ns.Name).Create(ctx, rct, metav1.CreateOptions{})
+					Expect(err).NotTo(HaveOccurred())
+
+					By("Creating a Job that references it")
+					builder := testutils.NewTestResourceBuilder(ns.Name, ccLocalQueueName)
+					job := builder.NewDRAJob("cc-memory-only-job", ccLocalQueueName, rct.Name)
+					createdJob, err := kubeClient.BatchV1().Jobs(ns.Name).Create(ctx, job, metav1.CreateOptions{})
+					Expect(err).NotTo(HaveOccurred())
+					DeferCleanup(testutils.CleanUpJob, kubeClient, createdJob.Namespace, createdJob.Name)
+
+					By("Verifying the unrequested compute dimension is charged the device default")
+					verifyConsumableCapacityWorkloadUsage(ctx, ns.Name, string(createdJob.UID), map[string]resource.Quantity{
+						ccResourceName:        resource.MustParse("20Gi"),
+						ccComputeResourceName: resource.MustParse(ccComputeDeviceDefault),
+					})
+					expectClusterQueueReservation(ctx, cq.Name, ccResourceName, resource.MustParse("20Gi"))
+					expectClusterQueueReservation(ctx, cq.Name, ccComputeResourceName, resource.MustParse(ccComputeDeviceDefault))
+
+					testutils.CleanUpJob(ctx, kubeClient, createdJob.Namespace, createdJob.Name)
+					expectClusterQueueResourceReservation(ctx, cq.Name, resource.Quantity{})
+				})
+
+				It("keeps a workload pending when only one dimension is exhausted", func(ctx context.Context) {
+					kueueClient := clients.UpstreamKueueClient
+					cq, ns := testutils.SetupTestEnv(ctx, kubeClient, kueueClient,
+						ccTestNamespacePrefix, ccLocalQueueName,
+						func(cq *testutils.ClusterQueueWrapper) {
+							cq.WithDRAResource(ccResourceName, "320Gi").
+								WithDRAResource(ccComputeResourceName, ccComputeDeviceDefault)
+						})
+
+					By("Creating a ResourceClaimTemplate that consumes the whole compute quota")
+					rct1 := newConsumableCapacityResourceClaimTemplateWithRequests(
+						"cc-fill-compute-template", ns.Name, 1, "",
+						map[string]string{
+							ccCapacityDimension: "20Gi",
+							ccComputeDimension:  ccComputeDeviceDefault,
+						})
+					_, err := kubeClient.ResourceV1().ResourceClaimTemplates(ns.Name).Create(ctx, rct1, metav1.CreateOptions{})
+					Expect(err).NotTo(HaveOccurred())
+
+					builder := testutils.NewTestResourceBuilder(ns.Name, ccLocalQueueName)
+					job1 := builder.NewDRAJob("cc-fill-compute-job", ccLocalQueueName, rct1.Name)
+					createdJob1, err := kubeClient.BatchV1().Jobs(ns.Name).Create(ctx, job1, metav1.CreateOptions{})
+					Expect(err).NotTo(HaveOccurred())
+					DeferCleanup(testutils.CleanUpJob, kubeClient, createdJob1.Namespace, createdJob1.Name)
+
+					By("Verifying the first Job is admitted and reserves the whole compute quota")
+					verifyConsumableCapacityWorkloadUsage(ctx, ns.Name, string(createdJob1.UID), map[string]resource.Quantity{
+						ccResourceName:        resource.MustParse("20Gi"),
+						ccComputeResourceName: resource.MustParse(ccComputeDeviceDefault),
+					})
+
+					By("Creating a second Job that needs 1 compute while memory is still available")
+					rct2 := newConsumableCapacityResourceClaimTemplateWithRequests(
+						"cc-starved-compute-template", ns.Name, 1, "",
+						map[string]string{
+							ccCapacityDimension: "20Gi",
+							ccComputeDimension:  "1",
+						})
+					_, err = kubeClient.ResourceV1().ResourceClaimTemplates(ns.Name).Create(ctx, rct2, metav1.CreateOptions{})
+					Expect(err).NotTo(HaveOccurred())
+
+					job2 := builder.NewDRAJob("cc-starved-compute-job", ccLocalQueueName, rct2.Name)
+					createdJob2, err := kubeClient.BatchV1().Jobs(ns.Name).Create(ctx, job2, metav1.CreateOptions{})
+					Expect(err).NotTo(HaveOccurred())
+					DeferCleanup(testutils.CleanUpJob, kubeClient, createdJob2.Namespace, createdJob2.Name)
+
+					By("Verifying the second Job stays pending on compute and not on memory")
+					verifyConsumableCapacityWorkloadPending(ctx, ns.Name, cq.Name, string(createdJob2.UID), ccComputeResourceName)
+
+					By("Deleting the first Job and verifying the second one gets admitted")
+					testutils.CleanUpJob(ctx, kubeClient, createdJob1.Namespace, createdJob1.Name)
+					verifyConsumableCapacityWorkloadUsage(ctx, ns.Name, string(createdJob2.UID), map[string]resource.Quantity{
+						ccResourceName:        resource.MustParse("20Gi"),
+						ccComputeResourceName: resource.MustParse("1"),
+					})
+
+					testutils.CleanUpJob(ctx, kubeClient, createdJob2.Namespace, createdJob2.Name)
+					expectClusterQueueResourceReservation(ctx, cq.Name, resource.Quantity{})
+				})
 			})
 		})
 
@@ -414,6 +527,12 @@ func hasConsumableCapacityResourceSlices(ctx context.Context) bool {
 }
 
 func verifyConsumableCapacityWorkload(ctx context.Context, namespace, jobUID string, expected resource.Quantity) {
+	verifyConsumableCapacityWorkloadUsage(ctx, namespace, jobUID, map[string]resource.Quantity{ccResourceName: expected})
+}
+
+// verifyConsumableCapacityWorkloadUsage asserts the admitted Workload of the
+// given Job is charged every expected quota resource.
+func verifyConsumableCapacityWorkloadUsage(ctx context.Context, namespace, jobUID string, expected map[string]resource.Quantity) {
 	Eventually(func(g Gomega) {
 		workloads, err := clients.UpstreamKueueClient.KueueV1beta2().Workloads(namespace).List(ctx, metav1.ListOptions{
 			LabelSelector: fmt.Sprintf("kueue.x-k8s.io/job-uid=%s", jobUID),
@@ -425,9 +544,12 @@ func verifyConsumableCapacityWorkload(ctx context.Context, namespace, jobUID str
 		g.Expect(workload.Status.Admission).NotTo(BeNil(), "workload should be admitted")
 		g.Expect(workload.Status.Admission.PodSetAssignments).To(HaveLen(1))
 		assignment := workload.Status.Admission.PodSetAssignments[0]
-		g.Expect(assignment.ResourceUsage).To(HaveKey(corev1.ResourceName(ccResourceName)))
-		usage := assignment.ResourceUsage[corev1.ResourceName(ccResourceName)]
-		g.Expect(usage.Cmp(expected)).To(Equal(0), "expected %s=%s, got %s", ccResourceName, expected.String(), usage.String())
+		for resourceName, want := range expected {
+			key := corev1.ResourceName(resourceName)
+			g.Expect(assignment.ResourceUsage).To(HaveKey(key))
+			usage := assignment.ResourceUsage[key]
+			g.Expect(usage.Cmp(want)).To(Equal(0), "expected %s=%s, got %s", resourceName, want.String(), usage.String())
+		}
 	}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed())
 }
 
@@ -449,7 +571,7 @@ func verifyConsumableCapacityWorkloadInadmissible(ctx context.Context, namespace
 	}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed())
 }
 
-func verifyConsumableCapacityWorkloadPending(ctx context.Context, namespace, clusterQueueName, jobUID string) {
+func verifyConsumableCapacityWorkloadPending(ctx context.Context, namespace, clusterQueueName, jobUID, resourceName string) {
 	assertPending := func(g Gomega) {
 		workloads, err := clients.UpstreamKueueClient.KueueV1beta2().Workloads(namespace).List(ctx, metav1.ListOptions{
 			LabelSelector: fmt.Sprintf("kueue.x-k8s.io/job-uid=%s", jobUID),
@@ -465,7 +587,7 @@ func verifyConsumableCapacityWorkloadPending(ctx context.Context, namespace, clu
 			HaveField("Message", And(
 				ContainSubstring("insufficient"),
 				ContainSubstring("quota"),
-				ContainSubstring(ccResourceName),
+				ContainSubstring(resourceName),
 			)),
 		)))
 	}
@@ -481,25 +603,40 @@ func verifyConsumableCapacityWorkloadPending(ctx context.Context, namespace, clu
 }
 
 func newConsumableCapacityResourceClaimTemplate(name, namespace string, count int64, memory, celExpression string) *resourcev1.ResourceClaimTemplate {
+	return newConsumableCapacityResourceClaimTemplateWithRequests(name, namespace, count, celExpression,
+		map[string]string{ccCapacityDimension: memory})
+}
+
+// newConsumableCapacityResourceClaimTemplateWithRequests creates a
+// ResourceClaimTemplate that requests the given capacity dimensions. Dimensions
+// that are not listed fall back to the RequestPolicy default published by the
+// driver.
+func newConsumableCapacityResourceClaimTemplateWithRequests(name, namespace string, count int64, celExpression string, requests map[string]string) *resourcev1.ResourceClaimTemplate {
 	rct := testutils.NewResourceClaimTemplate(name, namespace, ccDeviceClassName, count, celExpression)
+	capacityRequests := make(map[resourcev1.QualifiedName]resource.Quantity, len(requests))
+	for dimension, value := range requests {
+		capacityRequests[resourcev1.QualifiedName(dimension)] = resource.MustParse(value)
+	}
 	rct.Spec.Spec.Devices.Requests[0].Exactly.Capacity = &resourcev1.CapacityRequirements{
-		Requests: map[resourcev1.QualifiedName]resource.Quantity{
-			resourcev1.QualifiedName(ccCapacityDimension): resource.MustParse(memory),
-		},
+		Requests: capacityRequests,
 	}
 	return rct
 }
 
 func expectClusterQueueResourceReservation(ctx context.Context, clusterQueueName string, expected resource.Quantity) {
+	expectClusterQueueReservation(ctx, clusterQueueName, ccResourceName, expected)
+}
+
+func expectClusterQueueReservation(ctx context.Context, clusterQueueName, resourceName string, expected resource.Quantity) {
 	Eventually(func(g Gomega) {
 		clusterQueue, err := clients.UpstreamKueueClient.KueueV1beta2().ClusterQueues().Get(ctx, clusterQueueName, metav1.GetOptions{})
 		g.Expect(err).NotTo(HaveOccurred())
 
 		for _, flavorUsage := range clusterQueue.Status.FlavorsReservation {
 			for _, reservation := range flavorUsage.Resources {
-				if reservation.Name == corev1.ResourceName(ccResourceName) {
+				if reservation.Name == corev1.ResourceName(resourceName) {
 					g.Expect(reservation.Total.Cmp(expected)).To(Equal(0),
-						"ClusterQueue %s should reserve %s of %s", clusterQueueName, expected.String(), ccResourceName)
+						"ClusterQueue %s should reserve %s of %s", clusterQueueName, expected.String(), resourceName)
 					return
 				}
 			}
@@ -508,8 +645,43 @@ func expectClusterQueueResourceReservation(ctx context.Context, clusterQueueName
 		if expected.IsZero() {
 			return
 		}
-		g.Expect(false).To(BeTrue(), "resource reservation %s was not found", ccResourceName)
+		g.Expect(false).To(BeTrue(), "resource reservation %s was not found", resourceName)
 	}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed())
+}
+
+// ccCapacityMapping returns a DeviceClassMapping that charges one consumable
+// capacity dimension of ccDeviceClassName to the given quota resource.
+func ccCapacityMapping(resourceName, dimension string) ssv1.DeviceClassMapping {
+	return ssv1.DeviceClassMapping{
+		Name:             resourceName,
+		DeviceClassNames: []ssv1.DeviceClassName{ccDeviceClassName},
+		Sources: []ssv1.DeviceClassSourceConfig{
+			{
+				Type: ssv1.DeviceClassSourceTypeCapacity,
+				Capacity: ssv1.DeviceClassCapacitySource{
+					Name:   dimension,
+					Driver: ccDriverName,
+					DeviceSelector: ssv1.DeviceSelector{
+						Type: ssv1.DeviceSelectorTypeCEL,
+						CEL:  ssv1.CELDeviceSelector{Expression: ccDeviceSelectorCEL},
+					},
+				},
+			},
+		},
+	}
+}
+
+// ccMultiDimensionConfig returns a copy of base that maps ccDeviceClassName to
+// a separate quota resource per consumable capacity dimension.
+func ccMultiDimensionConfig(base ssv1.KueueConfiguration) ssv1.KueueConfiguration {
+	config := *base.DeepCopy()
+	config.Resources = ssv1.Resources{
+		DeviceClassMappings: []ssv1.DeviceClassMapping{
+			ccCapacityMapping(ccResourceName, ccCapacityDimension),
+			ccCapacityMapping(ccComputeResourceName, ccComputeDimension),
+		},
+	}
+	return config
 }
 
 // ccCapacityConfig returns a copy of base with a single Capacity-source
@@ -518,23 +690,7 @@ func ccCapacityConfig(base ssv1.KueueConfiguration) ssv1.KueueConfiguration {
 	config := *base.DeepCopy()
 	config.Resources = ssv1.Resources{
 		DeviceClassMappings: []ssv1.DeviceClassMapping{
-			{
-				Name:             ccResourceName,
-				DeviceClassNames: []ssv1.DeviceClassName{ccDeviceClassName},
-				Sources: []ssv1.DeviceClassSourceConfig{
-					{
-						Type: ssv1.DeviceClassSourceTypeCapacity,
-						Capacity: ssv1.DeviceClassCapacitySource{
-							Name:   ccCapacityDimension,
-							Driver: ccDriverName,
-							DeviceSelector: ssv1.DeviceSelector{
-								Type: ssv1.DeviceSelectorTypeCEL,
-								CEL:  ssv1.CELDeviceSelector{Expression: ccDeviceSelectorCEL},
-							},
-						},
-					},
-				},
-			},
+			ccCapacityMapping(ccResourceName, ccCapacityDimension),
 		},
 	}
 	return config
@@ -645,6 +801,33 @@ func expectControllerAvailable(ctx context.Context) {
 
 // expectCapacityRendered asserts the operand config renders the configured
 // Capacity source with its dimension name, driver, and CEL selector intact.
+// expectMultiDimensionCapacityRendered asserts that every mapping of a
+// multi-dimension Kueue configuration, one per consumable capacity dimension, is
+// rendered into the operand config.
+func expectMultiDimensionCapacityRendered(ctx context.Context) {
+	By("Verifying both capacity dimensions are rendered into the operand config")
+	Eventually(func(g Gomega) {
+		cm, err := kubeClient.CoreV1().ConfigMaps(testutils.OperatorNamespace).Get(ctx, "kueue-manager-config", metav1.GetOptions{})
+		g.Expect(err).NotTo(HaveOccurred())
+		var config kueueconfigapi.Configuration
+		g.Expect(yaml.Unmarshal([]byte(cm.Data["controller_manager_config.yaml"]), &config)).To(Succeed())
+		g.Expect(config.Resources).NotTo(BeNil(), "rendered config has no resources section")
+		g.Expect(config.Resources.DeviceClassMappings).To(HaveLen(2), "expected one rendered mapping per capacity dimension")
+
+		dimensions := map[string]string{}
+		for _, mapping := range config.Resources.DeviceClassMappings {
+			g.Expect(mapping.DeviceClassNames).To(ContainElement(BeEquivalentTo(ccDeviceClassName)))
+			g.Expect(mapping.Sources).To(HaveLen(1))
+			g.Expect(mapping.Sources[0].Capacity).NotTo(BeNil(), "expected a Capacity source for mapping %q", mapping.Name)
+			dimensions[string(mapping.Name)] = string(mapping.Sources[0].Capacity.Name)
+		}
+		g.Expect(dimensions).To(Equal(map[string]string{
+			ccResourceName:        ccCapacityDimension,
+			ccComputeResourceName: ccComputeDimension,
+		}))
+	}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed())
+}
+
 func expectCapacityRendered(ctx context.Context) {
 	By("Verifying the Capacity source is rendered into the operand config")
 	Eventually(func(g Gomega) {

@@ -124,6 +124,53 @@ func updateWithSources(ctx context.Context, sources []kueueopv1.DeviceClassSourc
 	return err
 }
 
+func capacitySource(name string) kueueopv1.DeviceClassSourceConfig {
+	return kueueopv1.DeviceClassSourceConfig{
+		Type: kueueopv1.DeviceClassSourceTypeCapacity,
+		Capacity: kueueopv1.DeviceClassCapacitySource{
+			Name:   name,
+			Driver: "gpu.example.com",
+			DeviceSelector: kueueopv1.DeviceSelector{
+				Type: kueueopv1.DeviceSelectorTypeCEL,
+				CEL:  kueueopv1.CELDeviceSelector{Expression: "device.driver == 'gpu.example.com'"},
+			},
+		},
+	}
+}
+
+func counterSource(name string) kueueopv1.DeviceClassSourceConfig {
+	return kueueopv1.DeviceClassSourceConfig{
+		Type: kueueopv1.DeviceClassSourceTypeCounter,
+		Counter: kueueopv1.DeviceClassCounterSource{
+			Name:   name,
+			Driver: "gpu.example.com",
+			DeviceSelector: kueueopv1.DeviceSelector{
+				Type: kueueopv1.DeviceSelectorTypeCEL,
+				CEL:  kueueopv1.CELDeviceSelector{Expression: "device.driver == 'gpu.example.com'"},
+			},
+		},
+	}
+}
+
+func updateWithMappings(ctx context.Context, mappings []kueueopv1.DeviceClassMapping) error {
+	latest, err := clients.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
+	Expect(err).NotTo(HaveOccurred())
+	latest.Spec.Config.Resources = kueueopv1.Resources{DeviceClassMappings: mappings}
+	updated, err := clients.KueueV1().Kueues().Update(ctx, latest, metav1.UpdateOptions{})
+	if err == nil {
+		kueue = updated
+	}
+	return err
+}
+
+func mappingFor(name string, sources ...kueueopv1.DeviceClassSourceConfig) kueueopv1.DeviceClassMapping {
+	return kueueopv1.DeviceClassMapping{
+		Name:             name,
+		DeviceClassNames: []kueueopv1.DeviceClassName{"gpu.example.com"},
+		Sources:          sources,
+	}
+}
+
 var _ = Describe("ConsumableCapacityCEL", func() {
 	It("should allow valid sources with capacity", func(ctx context.Context) {
 		Expect(updateWithSources(ctx, validCapacitySources())).To(Succeed())
@@ -233,5 +280,67 @@ var _ = Describe("ConsumableCapacityCEL", func() {
 		err := updateWithSources(ctx, append(validCapacitySources(), validCapacitySources()...))
 		Expect(err).To(HaveOccurred())
 		Expect(apierrors.IsInvalid(err)).To(BeTrue())
+	})
+
+	It("should allow one DeviceClass with a mapping per capacity dimension", func(ctx context.Context) {
+		err := updateWithMappings(ctx, []kueueopv1.DeviceClassMapping{
+			mappingFor("gpu.memory", capacitySource("memory")),
+			mappingFor("gpu.compute", capacitySource("compute")),
+		})
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("should reject one DeviceClass mapped twice to the same capacity dimension", func(ctx context.Context) {
+		err := updateWithMappings(ctx, []kueueopv1.DeviceClassMapping{
+			mappingFor("gpu.memory", capacitySource("memory")),
+			mappingFor("gpu.memory-alias", capacitySource("memory")),
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(apierrors.IsInvalid(err)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring("distinct Capacity source name")))
+	})
+
+	It("should reject one DeviceClass mapped twice without sources", func(ctx context.Context) {
+		err := updateWithMappings(ctx, []kueueopv1.DeviceClassMapping{
+			mappingFor("gpu"),
+			mappingFor("gpu-alias"),
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(apierrors.IsInvalid(err)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring("distinct Capacity source name")))
+	})
+
+	It("should reject one DeviceClass split across counter and capacity mappings", func(ctx context.Context) {
+		err := updateWithMappings(ctx, []kueueopv1.DeviceClassMapping{
+			mappingFor("gpu.memory", capacitySource("memory")),
+			mappingFor("gpu.partition", counterSource("memory")),
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(apierrors.IsInvalid(err)).To(BeTrue())
+	})
+
+	It("should allow different DeviceClasses to reuse the same capacity source name", func(ctx context.Context) {
+		otherMapping := kueueopv1.DeviceClassMapping{
+			Name:             "gpu-other.memory",
+			DeviceClassNames: []kueueopv1.DeviceClassName{"gpu-other.example.com"},
+			Sources: []kueueopv1.DeviceClassSourceConfig{
+				{
+					Type: kueueopv1.DeviceClassSourceTypeCapacity,
+					Capacity: kueueopv1.DeviceClassCapacitySource{
+						Name:   "memory",
+						Driver: "gpu-other.example.com",
+						DeviceSelector: kueueopv1.DeviceSelector{
+							Type: kueueopv1.DeviceSelectorTypeCEL,
+							CEL:  kueueopv1.CELDeviceSelector{Expression: "device.driver == 'gpu-other.example.com'"},
+						},
+					},
+				},
+			},
+		}
+		err := updateWithMappings(ctx, []kueueopv1.DeviceClassMapping{
+			mappingFor("gpu.memory", capacitySource("memory")),
+			otherMapping,
+		})
+		Expect(err).NotTo(HaveOccurred())
 	})
 })
