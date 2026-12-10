@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	resourcev1 "k8s.io/api/resource/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/component-base/config/v1alpha1"
 	"k8s.io/component-base/featuregate"
 	"k8s.io/utils/ptr"
@@ -118,9 +119,25 @@ func mapOperatorMultiKueueToKueue(multiKueue *kueue.MultiKueue, gvrToKind map[st
 	if multiKueue == nil {
 		return nil
 	}
-	return &configapi.MultiKueue{
+	config := &configapi.MultiKueue{
 		ExternalFrameworks: buildMultiKueueExternalFrameworkList(multiKueue.ExternalFrameworks, gvrToKind),
 	}
+	if multiKueue.ClusterProfile != nil {
+		config.ClusterProfile = &configapi.ClusterProfile{}
+		for _, provider := range multiKueue.ClusterProfile.AccessProviders {
+			config.ClusterProfile.AccessProviders = append(config.ClusterProfile.AccessProviders, configapi.ClusterProfileAccessProvider{
+				Name: provider.Name,
+				ExecConfig: clientcmdapi.ExecConfig{
+					APIVersion:         provider.ExecConfig.APIVersion,
+					Command:            provider.ExecConfig.Command,
+					Args:               slices.Clone(provider.ExecConfig.Args),
+					ProvideClusterInfo: provider.ExecConfig.ProvideClusterInfo,
+					InteractiveMode:    clientcmdapi.ExecInteractiveMode(provider.ExecConfig.InteractiveMode),
+				},
+			})
+		}
+	}
+	return config
 }
 
 func buildMultiKueueExternalFrameworkList(kueuelist []kueue.ExternalFramework, gvrToKind map[string]string) []configapi.MultiKueueExternalFramework {

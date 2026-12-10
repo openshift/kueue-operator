@@ -77,8 +77,10 @@ import (
 )
 
 const (
-	KueueConfigMap = "kueue-manager-config"
-	KueueFinalizer = "kueue.openshift.io/finalizer"
+	KueueConfigMap       = "kueue-manager-config"
+	KueueFinalizer       = "kueue.openshift.io/finalizer"
+	cpCredsPluginCommand = "/plugins/cp-creds"
+	cpCredsPluginVolume  = "cp-creds-plugin"
 
 	groupCertManager                       = "cert-manager.io"
 	kindIssuer                             = "Issuer"
@@ -121,6 +123,7 @@ type TargetConfigReconciler struct {
 	operatorNamespace              string
 	resourceCache                  resourceapply.ResourceCache
 	kueueImage                     string
+	cpCredsImage                   string
 	serviceMonitorSupport          bool
 	apiRegistrationClient          apiregistrationv1client.ApiregistrationV1Interface
 	openshiftConfigClient          configclient.Interface
@@ -164,6 +167,7 @@ func NewTargetConfigReconciler(
 	openshiftConfigClient configclient.Interface,
 	eventRecorder events.Recorder,
 	kueueImage string,
+	cpCredsImage string,
 ) (factory.Controller, error) {
 	c := &TargetConfigReconciler{
 		operatorClient:             operatorConfigClient,
@@ -183,6 +187,7 @@ func NewTargetConfigReconciler(
 		operatorNamespace:          namespace.GetNamespace(),
 		resourceCache:              resourceapply.NewResourceCache(),
 		kueueImage:                 kueueImage,
+		cpCredsImage:               cpCredsImage,
 		serviceMonitorSupport:      false,
 		apiRegistrationClient:      apiRegistrationClient,
 		openshiftConfigClient:      openshiftConfigClient,
@@ -775,7 +780,7 @@ func (c *TargetConfigReconciler) sync(ctx context.Context, syncCtx factory.SyncC
 		return err
 	}
 
-	if err := c.manageNetworkPolicies(ctx, specAnnotations, ownerReference); err != nil {
+	if err := c.manageNetworkPolicies(ctx, kueue.Spec.Config.MultiKueue, specAnnotations, ownerReference); err != nil {
 		klog.Error("unable to manage network policies")
 		return err
 	}
@@ -1746,7 +1751,12 @@ func isCRDRule(rule *rbacv1.PolicyRule) bool {
 		slices.Contains(rule.Resources, "customresourcedefinitions")
 }
 
-func (c *TargetConfigReconciler) manageNetworkPolicies(ctx context.Context, specAnnotations map[string]string, ownerReference metav1.OwnerReference) error {
+func (c *TargetConfigReconciler) manageNetworkPolicies(
+	ctx context.Context,
+	multiKueue *kueuev1.MultiKueue,
+	specAnnotations map[string]string,
+	ownerReference metav1.OwnerReference,
+) error {
 	networkPolicyDir := "assets/kueue-operator/networkpolicy"
 
 	files, err := bindata.AssetDir(networkPolicyDir)
@@ -1773,6 +1783,22 @@ func (c *TargetConfigReconciler) manageNetworkPolicies(ctx context.Context, spec
 		want.Namespace = c.operatorNamespace
 		want.OwnerReferences = []metav1.OwnerReference{
 			ownerReference,
+		}
+		if want.Name == "kueue-allow-egress-cluster-proxy" && !usesCPCredsPlugin(multiKueue) {
+			policies := c.kubeInformersForNamespaces.InformersFor(c.operatorNamespace).
+				Networking().V1().NetworkPolicies().Lister().NetworkPolicies(c.operatorNamespace)
+			existing, err := policies.Get(want.Name)
+			if err != nil && !errors.IsNotFound(err) {
+				return err
+			}
+			if existing != nil {
+				err := c.kubeClient.NetworkingV1().NetworkPolicies(c.operatorNamespace).
+					Delete(ctx, want.Name, metav1.DeleteOptions{})
+				if err != nil && !errors.IsNotFound(err) {
+					return err
+				}
+			}
+			continue
 		}
 
 		// Special handling for DNS egress policy based on platform
@@ -1991,6 +2017,18 @@ func (c *TargetConfigReconciler) manageCustomResources(ctx context.Context, spec
 	return nil
 }
 
+func usesCPCredsPlugin(multiKueue *kueuev1.MultiKueue) bool {
+	if multiKueue == nil || multiKueue.ClusterProfile == nil {
+		return false
+	}
+	for _, provider := range multiKueue.ClusterProfile.AccessProviders {
+		if provider.ExecConfig.Command == cpCredsPluginCommand {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *TargetConfigReconciler) manageDeployment(ctx context.Context, kueueoperator *kueuev1.Kueue, specAnnotations map[string]string, ownerReference metav1.OwnerReference) (*appsv1.Deployment, bool, error) {
 	required := resourceread.ReadDeploymentV1OrDie(bindata.MustAsset("assets/kueue-operator/deployment.yaml"))
 	required.Name = operatorclient.OperandName
@@ -2088,6 +2126,23 @@ func (c *TargetConfigReconciler) manageDeployment(ctx context.Context, kueueoper
 	}
 
 	required.Spec.Template.Spec.Containers[0].Image = c.kueueImage
+	if usesCPCredsPlugin(kueueoperator.Spec.Config.MultiKueue) {
+		if c.cpCredsImage == "" {
+			return nil, false, fmt.Errorf("RELATED_IMAGE_CP_CREDS must be set when the cp-creds access provider is configured")
+		}
+		required.Spec.Template.Spec.Volumes = append(required.Spec.Template.Spec.Volumes, v1.Volume{
+			Name: cpCredsPluginVolume,
+			VolumeSource: v1.VolumeSource{Image: &v1.ImageVolumeSource{
+				Reference:  c.cpCredsImage,
+				PullPolicy: v1.PullIfNotPresent,
+			},
+			},
+		})
+		required.Spec.Template.Spec.Containers[0].VolumeMounts = append(
+			required.Spec.Template.Spec.Containers[0].VolumeMounts,
+			v1.VolumeMount{Name: cpCredsPluginVolume, MountPath: "/plugins", ReadOnly: true},
+		)
+	}
 
 	// Determine desired log level
 	var logLevel int

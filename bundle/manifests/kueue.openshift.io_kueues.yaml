@@ -567,6 +567,70 @@ spec:
                       This field is optional.
                       If multiKueue is not specified, MultiKueue is disabled.
                     properties:
+                      clusterProfile:
+                        description: |-
+                          clusterProfile configures access to worker clusters through ClusterProfile objects.
+                          The ClusterProfiles must be available in the operator namespace.
+                        properties:
+                          accessProviders:
+                            description: accessProviders maps ClusterProfile access
+                              provider names to credential plugins.
+                            items:
+                              description: ClusterProfileAccessProvider configures
+                                a credential plugin for a provider.
+                              properties:
+                                execConfig:
+                                  description: execConfig describes how to run the
+                                    credential plugin.
+                                  properties:
+                                    apiVersion:
+                                      description: apiVersion is the ExecCredential
+                                        API version used by the plugin.
+                                      enum:
+                                      - client.authentication.k8s.io/v1
+                                      type: string
+                                    args:
+                                      description: args are passed to the executable.
+                                      items:
+                                        type: string
+                                      type: array
+                                    command:
+                                      description: |-
+                                        command is the executable path in the Kueue manager container.
+                                        The operator mounts the OCM cp-creds plugin at /plugins/cp-creds.
+                                      minLength: 1
+                                      type: string
+                                    interactiveMode:
+                                      description: interactiveMode must be Never because
+                                        the manager runs without a terminal.
+                                      enum:
+                                      - Never
+                                      type: string
+                                    provideClusterInfo:
+                                      description: provideClusterInfo passes the ClusterProfile's
+                                        cluster information to the plugin.
+                                      type: boolean
+                                  required:
+                                  - apiVersion
+                                  - command
+                                  - interactiveMode
+                                  type: object
+                                name:
+                                  description: name must match the access provider
+                                    name in ClusterProfile status.
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - execConfig
+                              - name
+                              type: object
+                            maxItems: 32
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                        type: object
                       externalFrameworks:
                         description: |-
                           externalFrameworks are a list of GroupVersionKinds that should be supported

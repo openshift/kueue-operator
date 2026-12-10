@@ -276,6 +276,8 @@ spec:
                   value: registry.redhat.io/kueue/kueue-rhel9:latest
                 - name: RELATED_IMAGE_MUST_GATHER
                   value: registry.redhat.io/kueue/kueue-must-gather-rhel9:latest
+                - name: RELATED_IMAGE_CP_CREDS
+                  value: quay.io/open-cluster-management/cp-creds@sha256:93544d52f0fc145c21a1f6d8c196435eaafaed8a1e977703ccb7fafc23f67d0f
                 image: registry.redhat.io/kueue/kueue-rhel9-operator:latest
                 imagePullPolicy: Always
                 name: openshift-kueue-operator
@@ -354,4 +356,6 @@ spec:
     name: operand-image
   - image: registry.redhat.io/kueue/kueue-must-gather-rhel9:latest
     name: must-gather
+  - image: quay.io/open-cluster-management/cp-creds@sha256:93544d52f0fc145c21a1f6d8c196435eaafaed8a1e977703ccb7fafc23f67d0f
+    name: cp-creds
   version: 1.6.0
