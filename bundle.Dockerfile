@@ -1,4 +1,4 @@
-FROM registry.redhat.io/ubi9/ubi@sha256:737372cd5a3c4df27e642c932737787c1374241ba616b1dea5277e1a8264f252 as builder
+FROM registry.redhat.io/ubi9/ubi@sha256:b53a088876cc7b894a4facb45f9e9833bd13f33c017208932ad24d263314c7b9 as builder
 RUN dnf -y install jq
 
 ARG RELATED_IMAGE_FILE=related_images.json
