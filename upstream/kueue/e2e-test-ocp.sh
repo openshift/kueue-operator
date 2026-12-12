@@ -65,7 +65,7 @@ function ginkgo_label_filter() {
     singlecluster)
       # TAS suites live below singlecluster/tasapi and share generic feature labels such as
       # feature:job with this lane, so exclude their area label explicitly.
-      echo "(feature:certs || feature:cohort || feature:deployment || feature:e2e_v1beta1 || feature:job || feature:jobset || feature:leaderworkerset || feature:metrics || feature:statefulset || feature:visibility) && !area:tas && !feature:capacitybuffer"
+      echo "(feature:certs || feature:cohort || feature:deployment || feature:disaggregatedset || feature:e2e_v1beta1 || feature:job || feature:jobset || feature:leaderworkerset || feature:metrics || feature:statefulset || feature:visibility) && !area:tas && !feature:capacitybuffer"
       ;;
     certmanager)
       echo "!feature:prometheus"
@@ -89,6 +89,12 @@ skips=(
   # directly patches the kueue deployment, but the kueue-operator reconciles the deployment
   # back — so the test cannot pass in an operator-managed cluster.
   "Metrics access control"
+  # The sequential "DisaggregatedSet rollout with waitForPodsReady" test calls
+  # UpdateKueueConfigurationAndRestart to configure waitForPodsReady, but the
+  # kueue-operator reconciles the deployment back — so it cannot pass in an
+  # operator-managed cluster.  Currently excluded by the sequential label filter
+  # (feature:admissionfairsharing only), but adding an explicit skip for safety.
+  "DisaggregatedSet rollout with waitForPodsReady"
 )
 
 skipsRegex=$(
@@ -109,9 +115,25 @@ label_worker_nodes
 # Disable scc rules for e2e pod tests
 allow_privileged_access
 
+DISAGGREGATEDSET_ADDED=false
+
 function configure_kueue_for_folder() {
   local folder="$1"
   case "$folder" in
+    singlecluster)
+      local current_frameworks
+      current_frameworks=$($OC get kueue.kueue.openshift.io/cluster \
+        -o jsonpath='{.spec.config.integrations.frameworks[*]}')
+      if [[ " ${current_frameworks} " == *" DisaggregatedSet "* ]]; then
+        echo "DisaggregatedSet already in frameworks, skipping patch"
+      else
+        echo "Enabling DisaggregatedSet integration framework..."
+        $OC patch kueue.kueue.openshift.io/cluster --type=json -p \
+          '[{"op":"add","path":"/spec/config/integrations/frameworks/-","value":"DisaggregatedSet"}]'
+        DISAGGREGATEDSET_ADDED=true
+        $OC rollout status deployment/kueue-controller-manager -n "$KUEUE_NAMESPACE" --timeout=120s
+      fi
+      ;;
     sequential)
       echo "Patching cluster Kueue CR for sequential (admissionFairSharing)..."
       $OC patch kueue.kueue.openshift.io/cluster --type=merge -p \
@@ -137,6 +159,22 @@ function configure_kueue_for_folder() {
 function restore_kueue_for_folder() {
   local folder="$1"
   case "$folder" in
+    singlecluster)
+      if [[ "$DISAGGREGATEDSET_ADDED" == "true" ]]; then
+        echo "Removing DisaggregatedSet integration framework..."
+        local idx
+        idx=$($OC get kueue.kueue.openshift.io/cluster \
+          -o jsonpath='{range .spec.config.integrations.frameworks[*]}{@}{"\n"}{end}' | \
+          grep -n '^DisaggregatedSet$' | head -1 | cut -d: -f1)
+        if [[ -n "$idx" ]]; then
+          # Convert 1-based line number to 0-based array index
+          $OC patch kueue.kueue.openshift.io/cluster --type=json -p \
+            "[{\"op\":\"remove\",\"path\":\"/spec/config/integrations/frameworks/$((idx - 1))\"}]"
+        fi
+      else
+        echo "DisaggregatedSet was pre-existing, skipping removal"
+      fi
+      ;;
     sequential)
       echo "Removing admissionFairSharing from cluster Kueue CR..."
       $OC patch kueue.kueue.openshift.io/cluster --type=json -p \
