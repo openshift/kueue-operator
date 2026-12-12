@@ -5,7 +5,7 @@
   },
   {
     "name": "must-gather",
-    "image": "quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-must-gather-1-5@sha256:b07346746bef67248455c41085c8afd51760d0d0918e5817bc6af2715df52e03"
+    "image": "quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-must-gather-1-5@sha256:8e39818853ca451a10fbf9aec6a45b90337c94637b345e4081e5b6cd4a9544a1"
   },
   {
     "name": "operand",
