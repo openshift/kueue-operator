@@ -431,7 +431,8 @@ func (b *TestResourceBuilder) NewDisaggregatedSet(opts DisaggregatedSetOptions) 
 				map[string]any{
 					"name": "prefill",
 					"spec": map[string]any{
-						"replicas": int64(2),
+						"replicas":        int64(2),
+						"rolloutStrategy": map[string]any{"type": "RollingUpdate"},
 						"leaderWorkerTemplate": map[string]any{
 							"size":           int64(1),
 							"workerTemplate": b.disaggregatedSetPodTemplate("prefill", "200m"),
@@ -441,7 +442,8 @@ func (b *TestResourceBuilder) NewDisaggregatedSet(opts DisaggregatedSetOptions) 
 				map[string]any{
 					"name": "decode",
 					"spec": map[string]any{
-						"replicas": int64(1),
+						"replicas":        int64(1),
+						"rolloutStrategy": map[string]any{"type": "RollingUpdate"},
 						"leaderWorkerTemplate": map[string]any{
 							"size":           int64(2),
 							"leaderTemplate": b.disaggregatedSetPodTemplate("decode-leader", "100m"),
