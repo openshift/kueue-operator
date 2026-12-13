@@ -281,6 +281,7 @@ var _ = Describe("DisaggregatedSet", Label("disaggregatedset"), Ordered, func() 
 
 		// E8: Rollout — a template change that keeps the Pod shape rolls out within quota.
 		It("should roll out a new template within the admitted quota", func(ctx context.Context) {
+			Skip("Requires LWS >= 1.2 for DisaggregatedSet rollout support")
 			ds := dsCreate(ctx, builder.NewDisaggregatedSet(testutils.DisaggregatedSetOptions{QueueName: lqName}))
 			var initial []kueuev1beta2.Workload
 			Eventually(func(g Gomega) {
