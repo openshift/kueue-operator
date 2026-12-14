@@ -123,7 +123,7 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 				Skip("DRA APIs (resource.k8s.io/v1) are present on this cluster")
 			}
 			expectDegradedMissingDependency(ctx, draMissingDependency)
-			expectCapacityNotRendered(ctx)
+			expectUnsupportedCapacityConfig(ctx, draAbsent)
 			expectControllerAvailable(ctx)
 		})
 
@@ -132,7 +132,7 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 				Skip("DRA APIs (resource.k8s.io/v1) are absent on this cluster")
 			}
 			expectDegradedMissingDependency(ctx, ccMissingDependency)
-			expectCapacityNotRendered(ctx)
+			expectUnsupportedCapacityConfig(ctx, draAbsent)
 			expectControllerAvailable(ctx)
 		})
 	})
@@ -583,11 +583,12 @@ func expectDegradedMissingDependency(ctx context.Context, substring string) {
 	By("Verified missing dependency: " + matched.Message)
 }
 
-// expectCapacityNotRendered asserts the operand config never renders the
-// unsupported Capacity source (its DeviceClassMapping carries no sources) and
-// never enables the Consumable Capacity feature gate.
-func expectCapacityNotRendered(ctx context.Context) {
-	By("Verifying the Capacity source and feature gate are not rendered into the operand config")
+// expectUnsupportedCapacityConfig asserts the operand config never renders the
+// unsupported Capacity source (its DeviceClassMapping carries no sources).
+// Without the DRA APIs, the default-on Consumable Capacity feature gate must
+// also be explicitly disabled.
+func expectUnsupportedCapacityConfig(ctx context.Context, draAbsent bool) {
+	By("Verifying the Capacity source is absent and checking its feature gate configuration")
 	Consistently(func(g Gomega) {
 		cm, err := kubeClient.CoreV1().ConfigMaps(testutils.OperatorNamespace).Get(ctx, "kueue-manager-config", metav1.GetOptions{})
 		g.Expect(err).NotTo(HaveOccurred())
@@ -597,7 +598,11 @@ func expectCapacityNotRendered(ctx context.Context) {
 
 		var config kueueconfigapi.Configuration
 		g.Expect(yaml.Unmarshal([]byte(cm.Data["controller_manager_config.yaml"]), &config)).To(Succeed())
-		g.Expect(config.FeatureGates).NotTo(HaveKey(ccFeatureGate), "Consumable Capacity feature gate should not be enabled on an unsupported cluster")
+		if draAbsent {
+			g.Expect(config.FeatureGates).To(HaveKeyWithValue(ccFeatureGate, false), "Consumable Capacity feature gate must be explicitly disabled when DRA APIs are absent")
+		} else {
+			g.Expect(config.FeatureGates).NotTo(HaveKeyWithValue(ccFeatureGate, true), "Consumable Capacity feature gate should not be explicitly enabled on an unsupported cluster")
+		}
 	}, testutils.ConsistentlyTimeout, testutils.ConsistentlyPoll).Should(Succeed())
 }
 

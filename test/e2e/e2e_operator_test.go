@@ -435,13 +435,20 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, func() {
 	When("DRA deviceClassMappings are configured", func() {
 		var draSupported bool
 		var initialKueueInstance *ssv1.Kueue
+		var initialConfigMapData string
+		var configuredConfig ssv1.KueueConfiguration
 
 		BeforeAll(func(ctx context.Context) {
 			kueueInstance, err := clients.KueueClient.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
 			Expect(err).ToNot(HaveOccurred(), "Failed to fetch Kueue instance")
-			initialKueueInstance = kueueInstance.DeepCopy()
 
-			kueueInstance.Spec.Config.Resources = ssv1.Resources{
+			configMap, err := kubeClient.CoreV1().ConfigMaps(testutils.OperatorNamespace).Get(ctx, "kueue-manager-config", metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred(), "Failed to fetch kueue-manager-config ConfigMap")
+			initialKueueInstance = kueueInstance.DeepCopy()
+			initialConfigMapData = configMap.Data["controller_manager_config.yaml"]
+
+			configuredConfig = *kueueInstance.Spec.Config.DeepCopy()
+			configuredConfig.Resources = ssv1.Resources{
 				DeviceClassMappings: []ssv1.DeviceClassMapping{
 					{
 						Name:             "nvidia.com/gpu",
@@ -449,21 +456,19 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, func() {
 					},
 				},
 			}
-			applyKueueConfig(ctx, kueueInstance.Spec.Config, kubeClient)
-
-			apiResourceLists, err := kubeClient.Discovery().ServerResourcesForGroupVersion("resource.k8s.io/v1")
-			if err == nil {
-				for _, apiResource := range apiResourceLists.APIResources {
-					if apiResource.Kind == testutils.DeviceClassKind {
-						draSupported = true
-						break
-					}
-				}
-			}
+			draSupported = testutils.IsDRASupported(kubeClient)
 		})
 
 		AfterAll(func(ctx context.Context) {
-			applyKueueConfig(ctx, initialKueueInstance.Spec.Config, kubeClient)
+			if initialKueueInstance == nil {
+				return
+			}
+			if draSupported {
+				applyKueueConfig(ctx, initialKueueInstance.Spec.Config, kubeClient)
+			} else {
+				setKueueConfig(ctx, initialKueueInstance.Spec.Config)
+				waitForRestoredController(ctx, initialConfigMapData)
+			}
 		})
 
 		It("verify no DRA degraded condition when DRA APIs are available", func() {
@@ -471,6 +476,7 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, func() {
 				Skip("DRA APIs (resource.k8s.io/v1) not available on this cluster")
 			}
 			ctx := context.TODO()
+			applyKueueConfig(ctx, configuredConfig, kubeClient)
 			Eventually(func() error {
 				configMap, err := kubeClient.CoreV1().ConfigMaps(testutils.OperatorNamespace).Get(ctx, "kueue-manager-config", metav1.GetOptions{})
 				if err != nil {
@@ -492,37 +498,22 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, func() {
 			}
 		})
 
-		It("verify deviceClassMappings are preserved and degraded condition is set when DRA APIs are unavailable", func() {
+		It("verify deviceClassMappings are not rendered and degraded condition is set when DRA APIs are unavailable", func(ctx context.Context) {
 			if draSupported {
 				Skip("DRA APIs (resource.k8s.io/v1) available on this cluster")
 			}
-			ctx := context.TODO()
-			Eventually(func() error {
-				configMap, err := kubeClient.CoreV1().ConfigMaps(testutils.OperatorNamespace).Get(ctx, "kueue-manager-config", metav1.GetOptions{})
-				if err != nil {
-					return err
-				}
-				configData := configMap.Data["controller_manager_config.yaml"]
-				if !strings.Contains(configData, "deviceClassMappings") {
-					return fmt.Errorf("deviceClassMappings not found in configmap - config should be preserved")
-				}
-				return nil
-			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "deviceClassMappings should be preserved on unsupported cluster")
+			setKueueConfig(ctx, configuredConfig)
+			expectDegradedMissingDependency(ctx, draMissingDependency)
 
-			Eventually(func() error {
-				kueueInstance, err := clients.KueueClient.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
-				if err != nil {
-					return err
-				}
-				for _, condition := range kueueInstance.Status.Conditions {
-					if condition.Type == operatorv1.OperatorStatusTypeDegraded && condition.Status == operatorv1.ConditionTrue &&
-						strings.Contains(condition.Message, "DRA") {
-						return nil
-					}
-				}
-				return fmt.Errorf("expected Degraded condition with DRA message")
-			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "DRA Degraded condition not found on unsupported cluster")
+			kueueInstance, err := clients.KueueClient.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(kueueInstance.Spec.Config.Resources.DeviceClassMappings).To(Equal(configuredConfig.Resources.DeviceClassMappings))
+
+			configMap, err := kubeClient.CoreV1().ConfigMaps(testutils.OperatorNamespace).Get(ctx, "kueue-manager-config", metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(configMap.Data["controller_manager_config.yaml"]).NotTo(ContainSubstring("deviceClassMappings"))
 		})
+
 	})
 
 	When("enable webhook via opt-in namespaces", func() {
