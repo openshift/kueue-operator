@@ -341,6 +341,7 @@ var _ = Describe("DisaggregatedSet", Label("disaggregatedset"), Ordered, func() 
 
 		// E9: Validation — unsupported changes are rejected.
 		It("should reject unsupported changes to a managed DisaggregatedSet", func(ctx context.Context) {
+			Skip("Requires LWS with DisaggregatedSet validating webhook support")
 			By("Rejecting maxSurge above zero")
 			ds := builder.NewDisaggregatedSet(testutils.DisaggregatedSetOptions{QueueName: lqName})
 			dsSetRoleField(ds, 0, map[string]any{"type": "RollingUpdate", "rollingUpdateConfiguration": map[string]any{"maxSurge": int64(1), "maxUnavailable": int64(1)}}, "spec", "rolloutStrategy")
