@@ -1,0 +1,15 @@
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: kueue-operator
+spec:
+  namespace: openshift-kueue-operator
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: kueue-operator
+      version: "1.5.1"
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
