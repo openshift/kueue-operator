@@ -99,27 +99,27 @@ All OLMv1 scenarios are E2E tests that run on a live OCP cluster. Step-by-step p
 
 | ID | Status | Scenario | What It Validates |
 |----|--------|----------|-------------------|
-| OLMV1-001 | Implemented | Create ClusterCatalog with FBC image reference | ClusterCatalog reaches `Serving` status with `lastUnpacked` timestamp; optional — built-in `openshift-redhat-operators` already serves the package |
-| OLMV1-001b | Implemented | Verify kueue-operator bundle CSV compatibility with OLMv1 | CSV declares only `AllNamespaces` install mode and contains no `dependencies`, `apiservicedefinitions`, `webhookdefinitions`, or `OperatorConditions` |
-| OLMV1-002 | Implemented | Create ClusterExtension with explicit namespace and version | Kueue operator installs into the specified pre-existing namespace with the pinned version; ClusterExtension reaches `Installed` condition |
-| OLMV1-002b | Implemented | Install Kueue via ClusterExtension WITHOUT cert-manager (negative test) | ClusterExtension reaches `Installed` (OLMv1 does not check dependencies), but Kueue CR reports dependency failure when cert-manager CRDs are missing |
-| OLMV1-003 | Implemented | Verify operator deployment and CRDs after OLMv1 install | Kueue operator pod is running, `Kueue` CRD is registered, and creating a `Kueue` CR (`metadata.name: cluster`) succeeds |
-| OLMV1-004 | Implemented | Install without explicit `spec.namespace` — OLM-managed namespace | When `spec.namespace` is omitted, OLM creates `openshift-kueue-operator` from bundle metadata; namespace is deleted on uninstall. Negative case: pre-existing namespace causes `ObjectCollision` |
-| OLMV1-005 | Implemented | Install without explicit `spec.source.catalog.version` | Without version pinning, OLMv1 resolves to the highest allowed version from the catalog |
-| OLMV1-006 | Implemented | Namespace immutability — patch `spec.namespace` is rejected | Attempting to change `spec.namespace` after creation returns an admission error |
-| OLMV1-007 | Implemented | Namespace must pre-exist — install with non-existent namespace fails | ClusterExtension referencing a non-existent namespace reports an error condition |
-| OLMV1-008 | Implemented | `spec.serviceAccount` deprecation on OCP 5.0+ | Installing without `spec.serviceAccount` succeeds; operator-controller uses cluster-admin |
-| OLMV1-009 | Implemented | Uninstall via `oc delete clusterextension` with proper ordering | Proper order: workloads/queues -> Kueue CR -> ClusterExtension. OLM-owned resources removed; operand-created CRDs remain |
-| OLMV1-009b | Implemented | Delete ClusterExtension with Kueue CR present — stranded finalizer | Deleting ClusterExtension before CR strands `kueue.openshift.io/finalizer`; recovery: patch finalizer away |
-| OLMV1-010 | Implemented | Reinstall after uninstall | After clean OLMV1-009, recreating ClusterExtension installs cleanly; `ObjectCollision` may occur if residual objects remain |
+| OLMV1-001 | CI | Create ClusterCatalog with FBC image reference | ClusterCatalog reaches `Serving` status with `lastUnpacked` timestamp; optional — built-in `openshift-redhat-operators` already serves the package |
+| OLMV1-001b | CI | Verify kueue-operator bundle CSV compatibility with OLMv1 | CSV declares only `AllNamespaces` install mode and contains no `dependencies`, `apiservicedefinitions`, `webhookdefinitions`, or `OperatorConditions` |
+| OLMV1-002 | CI | Create ClusterExtension with explicit namespace and version | Kueue operator installs into the specified pre-existing namespace with the pinned version; ClusterExtension reaches `Installed` condition |
+| OLMV1-002b | CI | Install Kueue via ClusterExtension WITHOUT cert-manager (negative test) | ClusterExtension reaches `Installed` (OLMv1 does not check dependencies), but Kueue CR reports dependency failure when cert-manager CRDs are missing |
+| OLMV1-003 | CI | Verify operator deployment and CRDs after OLMv1 install | Kueue operator pod is running, `Kueue` CRD is registered, and creating a `Kueue` CR (`metadata.name: cluster`) succeeds |
+| OLMV1-004 | CI | Install without explicit `spec.namespace` — OLM-managed namespace | When `spec.namespace` is omitted, OLM creates `openshift-kueue-operator` from bundle metadata; namespace is deleted on uninstall. Negative case: pre-existing namespace causes `ObjectCollision` |
+| OLMV1-005 | CI | Install without explicit `spec.source.catalog.version` | Without version pinning, OLMv1 resolves to the highest allowed version from the catalog |
+| OLMV1-006 | CI | Namespace immutability — patch `spec.namespace` is rejected | Attempting to change `spec.namespace` after creation returns an admission error |
+| OLMV1-007 | CI | Namespace must pre-exist — install with non-existent namespace fails | ClusterExtension referencing a non-existent namespace reports an error condition |
+| OLMV1-008 | CI | `spec.serviceAccount` deprecation on OCP 5.0+ | Installing without `spec.serviceAccount` succeeds; operator-controller uses cluster-admin |
+| OLMV1-009 | CI | Uninstall via `oc delete clusterextension` with proper ordering | Proper order: workloads/queues -> Kueue CR -> ClusterExtension. OLM-owned resources removed; operand-created CRDs remain |
+| OLMV1-009b | CI | Delete ClusterExtension with Kueue CR present — stranded finalizer | Deleting ClusterExtension before CR strands `kueue.openshift.io/finalizer`; recovery: patch finalizer away |
+| OLMV1-010 | CI | Reinstall after uninstall | After clean OLMV1-009, recreating ClusterExtension installs cleanly; `ObjectCollision` may occur if residual objects remain |
 
 ##### Console Verification (Manual — TechPreview)
 
 | ID | Status | Scenario | What It Validates |
 |----|--------|----------|-------------------|
-| OLMV1-011 | Implemented | "Cluster extensions" tab is visible in the console | TechPreview console UI renders correctly and lists installed ClusterExtensions |
-| OLMV1-012 | Implemented | ClusterExtension details page shows correct status | Conditions (`Installed`, `Progressing`), installed version, resolved source, and target namespace |
-| OLMV1-013 | Implemented | ClusterCatalog is visible in the console | Catalog list page shows `Serving` status and image reference |
+| OLMV1-011 | Manual | "Cluster extensions" tab is visible in the console | TechPreview console UI renders correctly and lists installed ClusterExtensions |
+| OLMV1-012 | Manual | ClusterExtension details page shows correct status | Conditions (`Installed`, `Progressing`), installed version, resolved source, and target namespace |
+| OLMV1-013 | Manual | ClusterCatalog is visible in the console | Catalog list page shows `Serving` status and image reference |
 
 ##### Upgrades (OLMv1-to-OLMv1)
 
@@ -132,25 +132,25 @@ All OLMv1 scenarios are E2E tests that run on a live OCP cluster. Step-by-step p
 
 | ID | Status | Scenario | What It Validates |
 |----|--------|----------|-------------------|
-| OLMV1-014 | Implemented | In-graph upgrade by patching `spec.source.catalog.version` (1.4.4 -> 1.4.5) | Version patch within the same channel triggers rollout; ClusterExtension transitions through `Progressing` to `Installed` with version 1.4.5 |
-| OLMV1-015 | Implemented | Cross-channel upgrade rejected under `CatalogProvided` (1.4.5 -> 1.5.1) | Upgrade deterministically rejected — stable-v1.4 and stable-v1.5 channels are not connected; `Progressing` condition shows `reason=Retrying` |
-| OLMV1-017 | Implemented | CRD upgrade safety — Strict blocks real upgrade (1.4.5 -> 1.5.1) | With `SelfCertified` + `Strict`, the 1.4.5->1.5.1 upgrade is blocked by the `deviceClassMappings` CEL rule change; `Progressing` shows `reason=Retrying` with CRD validation error. **Customer impact:** Strict is the default when `spec.install.preflight` is omitted |
-| OLMV1-016 | Implemented | Upgrade with `SelfCertified` + `enforcement: None` (1.4.5 -> 1.5.1) | After OLMV1-017 showed Strict blocking, switching enforcement to `None` allows the cross-channel upgrade to proceed |
-| OLMV1-019 | Implemented | Downgrade attempt is rejected | Patching to 1.4.4 from 1.5.1 is rejected by `CatalogProvided` policy |
-| OLMV1-020 | Implemented | Post-upgrade operator functionality | After upgrade, operator remains functional — Kueue CR reconciled, Job submission creates Workload, existing workloads preserved |
+| OLMV1-014 | Manual | In-graph upgrade by patching `spec.source.catalog.version` (1.4.4 -> 1.4.5) | Version patch within the same channel triggers rollout; ClusterExtension transitions through `Progressing` to `Installed` with version 1.4.5 |
+| OLMV1-015 | Manual | Cross-channel upgrade rejected under `CatalogProvided` (1.4.5 -> 1.5.1) | Upgrade deterministically rejected — stable-v1.4 and stable-v1.5 channels are not connected; `Progressing` condition shows `reason=Retrying` |
+| OLMV1-017 | Manual | CRD upgrade safety — Strict blocks real upgrade (1.4.5 -> 1.5.1) | With `SelfCertified` + `Strict`, the 1.4.5->1.5.1 upgrade is blocked by the `deviceClassMappings` CEL rule change; `Progressing` shows `reason=Retrying` with CRD validation error. **Customer impact:** Strict is the default when `spec.install.preflight` is omitted |
+| OLMV1-016 | Manual | Upgrade with `SelfCertified` + `enforcement: None` (1.4.5 -> 1.5.1) | After OLMV1-017 showed Strict blocking, switching enforcement to `None` allows the cross-channel upgrade to proceed |
+| OLMV1-019 | Manual | Downgrade attempt is rejected | Patching to 1.4.4 from 1.5.1 is rejected by `CatalogProvided` policy |
+| OLMV1-020 | Manual | Post-upgrade operator functionality | After upgrade, operator remains functional — Kueue CR reconciled, Job submission creates Workload, existing workloads preserved |
 
 ##### OLMv0 to OLMv1 Migration
 
 | ID | Status | Scenario | What It Validates |
 |----|--------|----------|-------------------|
-| OLMV1-M1 | Implemented | Manual migration: back up CR, remove OLMv0 resources, create ClusterExtension, resolve collisions | Full manual migration procedure with collision resolution loop |
-| OLMV1-M2 | Implemented | Manual migration preserves operator data | Kueue CR config survives through backup/restore; ClusterQueues, LocalQueues, and workloads survive untouched |
-| OLMV1-M3 | Implemented | CLI tool `migrate-operators-v0-to-v1 convert` — OLMv0 to OLMv1 | Removes Subscription and CatalogSource, creates ClusterExtension; reaches `Installed` (~20s after convert) |
-| OLMV1-M4 | Implemented | CLI tool `migrate-operators-v0-to-v1 rollback` — OLMv1 to OLMv0 | Restores Subscription and CatalogSource from MigrationTarget CR; uses ClusterExtension name, requires `--acknowledge-installed` |
-| OLMV1-M5 | Implemented | CLI tool `migrate-operators-v0-to-v1 convert` — re-convert after rollback | Verifies CLI idempotency; same convert command as OLMV1-M3 |
-| OLMV1-M6 | Implemented | CLI tool `migrate-operators-v0-to-v1 cleanup` — remove MigrationTarget | Removes MigrationTarget CR; ClusterExtension remains |
-| OLMV1-M7 | Implemented | Migration preserves `AllNamespaces` install mode; OperatorGroup behavior | No `olm.targetNamespaces` annotation post-migration; OperatorGroup remains after CLI convert unless `--delete-operatorgroup` is passed |
-| OLMV1-M8 | Implemented | Migration from OLMv0 with custom namespace | Records OLMv0 namespace before migration; post-migration ClusterExtension `spec.namespace` matches the original |
+| OLMV1-M1 | Manual | Manual migration: back up CR, remove OLMv0 resources, create ClusterExtension, resolve collisions | Full manual migration procedure with collision resolution loop |
+| OLMV1-M2 | Manual | Manual migration preserves operator data | Kueue CR config survives through backup/restore; ClusterQueues, LocalQueues, and workloads survive untouched |
+| OLMV1-M3 | Manual | CLI tool `migrate-operators-v0-to-v1 convert` — OLMv0 to OLMv1 | Removes Subscription and CatalogSource, creates ClusterExtension; reaches `Installed` (~20s after convert) |
+| OLMV1-M4 | Manual | CLI tool `migrate-operators-v0-to-v1 rollback` — OLMv1 to OLMv0 | Restores Subscription and CatalogSource from MigrationTarget CR; uses ClusterExtension name, requires `--acknowledge-installed` |
+| OLMV1-M5 | Manual | CLI tool `migrate-operators-v0-to-v1 convert` — re-convert after rollback | Verifies CLI idempotency; same convert command as OLMV1-M3 |
+| OLMV1-M6 | Manual | CLI tool `migrate-operators-v0-to-v1 cleanup` — remove MigrationTarget | Removes MigrationTarget CR; ClusterExtension remains |
+| OLMV1-M7 | Manual | Migration preserves `AllNamespaces` install mode; OperatorGroup behavior | No `olm.targetNamespaces` annotation post-migration; OperatorGroup remains after CLI convert unless `--delete-operatorgroup` is passed |
+| OLMV1-M8 | Manual | Migration from OLMv0 with custom namespace | Records OLMv0 namespace before migration; post-migration ClusterExtension `spec.namespace` matches the original |
 
 ## Out of Scope
 
