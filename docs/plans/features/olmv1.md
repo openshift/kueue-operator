@@ -178,8 +178,6 @@ All OLMv1 scenarios are E2E tests that run on a live OCP cluster. Step-by-step p
 - ARCH: x86_64 (primary)
 - OCP versions: OpenShift 5.x nightly with `TechPreviewNoUpgrade` feature gate enabled
 - Hypershift — HCP: not yet validated for OLMv1; tracked as follow-up
-- Requires `TechPreviewNoUpgrade` feature gate for console UI verification (OLMV1-011 through OLMV1-013)
-- CI periodic job `test-e2e-upstream-olmv1-5-1` targets OCP 5.1 nightly clusters
 
 ## Test Deliverables
 
