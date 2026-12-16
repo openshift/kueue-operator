@@ -33,7 +33,7 @@ import (
 	kueuev1beta2 "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 )
 
-var _ = Describe("Admission Fair Sharing", Label("admission-fair-sharing"), Ordered, func() {
+var _ = Describe("Admission Fair Sharing", Label("admission-fair-sharing"), Ordered, ContinueOnFailure, func() {
 	var (
 		labelKey                           = testutils.OpenShiftManagedLabel
 		labelValue                         = trueLabelValue

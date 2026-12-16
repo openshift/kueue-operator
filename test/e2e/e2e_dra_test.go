@@ -44,7 +44,7 @@ const (
 	draLocalQueueName      = "dra-test-queue"
 )
 
-var _ = Describe("DRA Structured Parameters", Label("operator", "dra"), Ordered, func() {
+var _ = Describe("DRA Structured Parameters", Label("operator", "dra"), Ordered, ContinueOnFailure, func() {
 	var (
 		gpuCount             int
 		initialKueueInstance *ssv1.Kueue

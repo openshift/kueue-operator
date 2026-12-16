@@ -31,7 +31,7 @@ import (
 	kueuev1beta2 "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 )
 
-var _ = Describe("Preemption", Label("preemption"), Ordered, func() {
+var _ = Describe("Preemption", Label("preemption"), Ordered, ContinueOnFailure, func() {
 	var (
 		labelKey   = testutils.OpenShiftManagedLabel
 		labelValue = trueLabelValue

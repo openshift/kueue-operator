@@ -45,7 +45,7 @@ const (
 	monitoringNamespace      = "openshift-monitoring"
 )
 
-var _ = Describe("Kueue Metrics", Label("metrics"), Ordered, func() {
+var _ = Describe("Kueue Metrics", Label("metrics"), Ordered, ContinueOnFailure, func() {
 	var curlPod *corev1.Pod
 
 	BeforeAll(func() {

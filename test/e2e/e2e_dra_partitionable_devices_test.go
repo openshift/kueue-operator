@@ -119,7 +119,7 @@ func verifyCQGPUMemory(ctx context.Context, cqName string, expectedBytes int64) 
 	}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed())
 }
 
-var _ = Describe("DRA Partitionable Devices", Label("operator", "dra-pd"), Ordered, func() {
+var _ = Describe("DRA Partitionable Devices", Label("operator", "dra-pd"), Ordered, ContinueOnFailure, func() {
 	var (
 		initialKueueInstance *ssv1.Kueue
 		migMemoryBytes       int64  // 1g.10gb memory in bytes

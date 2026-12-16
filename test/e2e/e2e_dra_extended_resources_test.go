@@ -42,7 +42,7 @@ const (
 	gpuDeviceType         = "gpu"
 )
 
-var _ = Describe("DRA Extended Resources", Label("operator", "dra", "dra-extended-resources"), Ordered, func() {
+var _ = Describe("DRA Extended Resources", Label("operator", "dra", "dra-extended-resources"), Ordered, ContinueOnFailure, func() {
 	var (
 		initialKueueInstance *ssv1.Kueue
 		maxGPUsPerNode       int

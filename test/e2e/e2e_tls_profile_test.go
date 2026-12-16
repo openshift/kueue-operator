@@ -35,7 +35,7 @@ import (
 	kueueconfigapi "sigs.k8s.io/kueue/apis/config/v1beta2"
 )
 
-var _ = Describe("TLS Security Profile", Label("tls-profile"), Ordered, func() {
+var _ = Describe("TLS Security Profile", Label("tls-profile"), Ordered, ContinueOnFailure, func() {
 	var (
 		configClient         *configclientv1.ConfigV1Client
 		originalTLSProfile   *configv1.TLSSecurityProfile
