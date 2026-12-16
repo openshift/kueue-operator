@@ -1,7 +1,7 @@
 [
   {
     "name": "operator",
-    "image": "registry.redhat.io/kueue/kueue-rhel9-operator@sha256:6aae42b649a00c5d31fb6ec3ba64804ccace436a1345b4f1d5a4cac20f735948"
+    "image": "registry.redhat.io/kueue/kueue-rhel9-operator@sha256:ccde229cf5da4aadf05416147095c5da4a3b55287d2cbec24e8fd547a690498e"
   },
   {
     "name": "must-gather",
