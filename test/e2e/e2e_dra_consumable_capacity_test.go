@@ -110,7 +110,7 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 
 	// Unsupported clusters (OCP 4.18-4.22) must report the missing dependency and
 	// fail closed. Skips entirely on supported clusters.
-	When("the cluster does not support Consumable Capacity", Ordered, ContinueOnFailure, func() {
+	When("the cluster does not support Consumable Capacity", Ordered, func() {
 		BeforeAll(func(ctx context.Context) {
 			if ccSupported {
 				Skip("cluster supports Consumable Capacity (Kubernetes 1.36+); missing-dependency scenario not applicable")
@@ -139,7 +139,7 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 
 	// Supported clusters (OCP 4.23+/5.0, Kubernetes 1.36+) render the Capacity
 	// source and keep the operand healthy. Skips entirely on unsupported clusters.
-	When("the cluster supports Consumable Capacity", Ordered, ContinueOnFailure, func() {
+	When("the cluster supports Consumable Capacity", Ordered, func() {
 		BeforeAll(func(ctx context.Context) {
 			if !ccSupported {
 				Skip("cluster does not support Consumable Capacity (requires Kubernetes 1.36+)")
@@ -368,7 +368,7 @@ var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacit
 			})
 		})
 
-		When("Capacity is added to an existing Kueue configuration", Ordered, ContinueOnFailure, func() {
+		When("Capacity is added to an existing Kueue configuration", Ordered, func() {
 			BeforeAll(func(ctx context.Context) {
 				applyKueueConfig(ctx, initialKueueInstance.Spec.Config, kubeClient)
 			})
