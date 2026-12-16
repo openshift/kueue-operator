@@ -58,6 +58,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -139,6 +141,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -207,6 +211,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -263,6 +269,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -324,6 +332,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -389,6 +399,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -452,6 +464,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -517,6 +531,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -583,6 +599,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -649,6 +667,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -718,6 +738,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -785,6 +807,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -843,6 +867,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -900,6 +926,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -952,6 +980,7 @@ controller:
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
 featureGates:
+  PriorityBoost: true
   SparkApplicationIntegration: true
 health:
   healthProbeBindAddress: :8081
@@ -1006,6 +1035,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   DisaggregatedSetIntegration: true
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1059,6 +1089,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   DisaggregatedSetIntegration: true
+  PriorityBoost: true
   SparkApplicationIntegration: true
 health:
   healthProbeBindAddress: :8081
@@ -1120,6 +1151,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1192,6 +1225,7 @@ featureGates:
   KueueDRAIntegrationExtendedResource: false
   KueueDRAIntegrationPartitionableDevices: false
   KueueDRAIntegrationPrioritizedList: false
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1266,6 +1300,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   KueueDRAIntegrationConsumableCapacity: true
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1370,6 +1405,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   KueueDRAIntegrationConsumableCapacity: true
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1461,6 +1497,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1531,6 +1569,7 @@ controller:
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
 featureGates:
+  PriorityBoost: true
   ShortWorkloadNames: true
 health:
   healthProbeBindAddress: :8081
@@ -1602,6 +1641,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1668,6 +1709,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1725,6 +1768,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -1800,6 +1845,7 @@ controller:
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
 featureGates:
+  PriorityBoost: true
   ShortWorkloadNames: true
 health:
   healthProbeBindAddress: :8081
@@ -1865,6 +1911,7 @@ controller:
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
 featureGates:
+  PriorityBoost: true
   ShortWorkloadNames: true
 health:
   healthProbeBindAddress: :8081
@@ -1920,6 +1967,7 @@ controller:
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
 featureGates:
+  PriorityBoost: true
   SparkApplicationIntegration: true
 health:
   healthProbeBindAddress: :8081
@@ -1979,6 +2027,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -2047,6 +2097,8 @@ controller:
     Pod: 5
     ResourceFlavor.kueue.x-k8s.io: 1
     Workload.kueue.x-k8s.io: 5
+featureGates:
+  PriorityBoost: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -2110,6 +2162,7 @@ func TestBuildFeatureGatesForDRASources(t *testing.T) {
 			draConsumableCapacityEnabled: true,
 			want: map[string]bool{
 				consumableCapacityGate: true,
+				"PriorityBoost":        true,
 			},
 		},
 		"capacity source in a later mapping enables consumable capacity gate": {
@@ -2124,15 +2177,18 @@ func TestBuildFeatureGatesForDRASources(t *testing.T) {
 			draConsumableCapacityEnabled: true,
 			want: map[string]bool{
 				consumableCapacityGate: true,
+				"PriorityBoost":        true,
 			},
 		},
 		"mappings without sources enable no gate": {
 			kueueCfg:                     kueue.KueueConfiguration{Resources: noSourceResources},
 			draConsumableCapacityEnabled: true,
+			want:                         map[string]bool{"PriorityBoost": true},
 		},
 		"capacity source does not enable gate when dependency is unavailable": {
 			kueueCfg:                     kueue.KueueConfiguration{Resources: capacityResources},
 			draConsumableCapacityEnabled: false,
+			want:                         map[string]bool{"PriorityBoost": true},
 		},
 		"disaggregatedset framework enables disaggregatedset integration gate": {
 			kueueCfg: kueue.KueueConfiguration{
@@ -2142,6 +2198,7 @@ func TestBuildFeatureGatesForDRASources(t *testing.T) {
 			},
 			want: map[string]bool{
 				"DisaggregatedSetIntegration": true,
+				"PriorityBoost":               true,
 			},
 		},
 		"frameworks without disaggregatedset do not enable disaggregatedset integration gate": {
@@ -2150,6 +2207,7 @@ func TestBuildFeatureGatesForDRASources(t *testing.T) {
 					Frameworks: []kueue.KueueIntegration{kueue.KueueIntegrationLeaderWorkerSet, kueue.KueueIntegrationPod},
 				},
 			},
+			want: map[string]bool{"PriorityBoost": true},
 		},
 		"custom labels presence does not enable custom metrics labels gate": {
 			kueueCfg: kueue.KueueConfiguration{
@@ -2159,6 +2217,7 @@ func TestBuildFeatureGatesForDRASources(t *testing.T) {
 				},
 			},
 			draConsumableCapacityEnabled: false,
+			want:                         map[string]bool{"PriorityBoost": true},
 		},
 	}
 
@@ -2183,6 +2242,7 @@ func TestBuildFeatureGatesDRAUnavailable(t *testing.T) {
 		"KueueDRAIntegrationPartitionableDevices": false,
 		"KueueDRAIntegrationConsumableCapacity":   false,
 		"KueueDRAIntegrationPrioritizedList":      false,
+		"PriorityBoost":                           true,
 	}
 
 	testCases := map[string]struct {
@@ -2209,6 +2269,7 @@ func TestBuildFeatureGatesDRAUnavailable(t *testing.T) {
 			},
 			want: map[string]bool{
 				"DisaggregatedSetIntegration":             true,
+				"PriorityBoost":                           true,
 				"KueueDRAIntegration":                     false,
 				"KueueDRAIntegrationExtendedResource":     false,
 				"KueueDRAIntegrationPartitionableDevices": false,

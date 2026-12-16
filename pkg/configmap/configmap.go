@@ -308,6 +308,17 @@ func buildFeatureGates(kueueCfg kueue.KueueConfiguration, draAPIsAvailable, draC
 			enabled: draConsumableCapacityEnabled && util.HasSourceOfType(kueueCfg.Resources, kueue.DeviceClassSourceTypeCapacity),
 		},
 		{
+			// PriorityBoost is Alpha in Kueue, so we explicitly enable it. Once it
+			// graduates to Beta in upstream Kueue, it will be enabled by default and this
+			// explicit enablement won't be necessary. It is unconditional because the
+			// boost is set per Workload through spec.priorityBoost, so no operator
+			// configuration exists to derive it from. Writing true stays valid after the
+			// gate locks at GA, because gate validation rejects only a value that
+			// differs from a locked default.
+			name:    features.PriorityBoost,
+			enabled: true,
+		},
+		{
 			// SparkApplicationIntegration is Alpha in Kueue, so we explicitly enable it
 			// when SparkApplication is in the frameworks list. Once it graduates to Beta in upstream
 			// Kueue, it will be enabled by default and this explicit enablement won't be necessary.
