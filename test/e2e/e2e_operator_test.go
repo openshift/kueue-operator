@@ -626,6 +626,9 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, ContinueOnFailure
 			kueueInstance, err := kueueClientset.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
 			Expect(err).ToNot(HaveOccurred(), "Failed to fetch Kueue instance")
 			initialKueueInstance := kueueInstance.DeepCopy()
+			DeferCleanup(func(cleanupCtx context.Context) {
+				applyKueueConfig(cleanupCtx, initialKueueInstance.Spec.Config, kubeClient)
+			})
 			kueueInstance.Spec.Config.WorkloadManagement.LabelPolicy = ssv1.LabelPolicyNone
 			applyKueueConfig(ctx, kueueInstance.Spec.Config, kubeClient)
 
@@ -862,6 +865,9 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, ContinueOnFailure
 			kueueInstance, err := kueueClientset.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
 			Expect(err).ToNot(HaveOccurred(), "Failed to fetch Kueue instance")
 			initialKueueInstance := kueueInstance.DeepCopy()
+			DeferCleanup(func(cleanupCtx context.Context) {
+				applyKueueConfig(cleanupCtx, initialKueueInstance.Spec.Config, kubeClient)
+			})
 			kueueInstance.Spec.Config.WorkloadManagement.LabelPolicy = "None"
 			applyKueueConfig(ctx, kueueInstance.Spec.Config, kubeClient)
 
@@ -918,6 +924,9 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, ContinueOnFailure
 			kueueInstance, err := kueueClientset.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
 			Expect(err).ToNot(HaveOccurred(), "Failed to fetch Kueue instance")
 			initialKueueInstance := kueueInstance.DeepCopy()
+			DeferCleanup(func(cleanupCtx context.Context) {
+				applyKueueConfig(cleanupCtx, initialKueueInstance.Spec.Config, kubeClient)
+			})
 			kueueInstance.Spec.Config.WorkloadManagement.LabelPolicy = ssv1.LabelPolicyNone
 			applyKueueConfig(ctx, kueueInstance.Spec.Config, kubeClient)
 
@@ -990,6 +999,9 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, ContinueOnFailure
 			kueueInstance, err := kueueClientset.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})
 			Expect(err).ToNot(HaveOccurred(), "Failed to fetch Kueue instance")
 			initialKueueInstance := kueueInstance.DeepCopy()
+			DeferCleanup(func(cleanupCtx context.Context) {
+				applyKueueConfig(cleanupCtx, initialKueueInstance.Spec.Config, kubeClient)
+			})
 			kueueInstance.Spec.Config.WorkloadManagement.LabelPolicy = ssv1.LabelPolicyNone
 			applyKueueConfig(ctx, kueueInstance.Spec.Config, kubeClient)
 
@@ -1438,14 +1450,34 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, ContinueOnFailure
 			ctx := context.TODO()
 
 			klog.Infof("Redeploying Kueue instance")
-			requiredSS := testutils.NewKueueDefault()
-			_, err := kueueClientset.KueueV1().Kueues().Create(ctx, requiredSS.GetKueue(), metav1.CreateOptions{})
-			Expect(err).ToNot(HaveOccurred(), "Failed to create Kueue instance")
 
-			Eventually(func() error {
-				_, err := kueueClientset.KueueV1().Kueues().Get(ctx, kueueName, metav1.GetOptions{})
-				return err
-			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "Kueue instance was not created successfully")
+			// Check if the instance already exists (e.g. if the deletion spec failed)
+			needsCreate := true
+			existing, err := kueueClientset.KueueV1().Kueues().Get(ctx, kueueName, metav1.GetOptions{})
+			if err == nil {
+				if existing.DeletionTimestamp != nil {
+					// Instance is terminating; wait for it to be fully deleted before recreating
+					klog.Infof("Kueue instance %s is terminating, waiting for deletion to complete", kueueName)
+					Eventually(func() bool {
+						_, getErr := kueueClientset.KueueV1().Kueues().Get(ctx, kueueName, metav1.GetOptions{})
+						return apierrors.IsNotFound(getErr)
+					}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(BeTrue(), "Kueue instance did not finish deleting")
+				} else {
+					klog.Infof("Kueue instance %s already exists, skipping creation", kueueName)
+					needsCreate = false
+				}
+			}
+
+			if needsCreate {
+				requiredSS := testutils.NewKueueDefault()
+				_, err = kueueClientset.KueueV1().Kueues().Create(ctx, requiredSS.GetKueue(), metav1.CreateOptions{})
+				Expect(err).ToNot(HaveOccurred(), "Failed to create Kueue instance")
+
+				Eventually(func() error {
+					_, err := kueueClientset.KueueV1().Kueues().Get(ctx, kueueName, metav1.GetOptions{})
+					return err
+				}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "Kueue instance was not created successfully")
+			}
 
 			Eventually(func() error {
 				podItems, err := kubeClient.CoreV1().Pods(testutils.OperatorNamespace).List(ctx, metav1.ListOptions{})

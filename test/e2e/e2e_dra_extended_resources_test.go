@@ -130,12 +130,14 @@ var _ = Describe("DRA Extended Resources", Label("operator", "dra", "dra-extende
 
 	AfterAll(func(ctx context.Context) {
 		if originalDeviceClass != nil {
-			dc, err := kubeClient.ResourceV1().DeviceClasses().Get(ctx, draDeviceClassName, metav1.GetOptions{})
-			if err == nil {
+			Eventually(func(g Gomega) {
+				dc, err := kubeClient.ResourceV1().DeviceClasses().Get(ctx, draDeviceClassName, metav1.GetOptions{})
+				g.Expect(err).NotTo(HaveOccurred(), "failed to get DeviceClass for restoration")
 				dc.Spec.ExtendedResourceName = originalDeviceClass.Spec.ExtendedResourceName
 				dc.Spec.Selectors = originalDeviceClass.Spec.Selectors
-				_, _ = kubeClient.ResourceV1().DeviceClasses().Update(ctx, dc, metav1.UpdateOptions{})
-			}
+				_, err = kubeClient.ResourceV1().DeviceClasses().Update(ctx, dc, metav1.UpdateOptions{})
+				g.Expect(err).NotTo(HaveOccurred(), "failed to restore DeviceClass")
+			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "DeviceClass restoration failed")
 		}
 		if initialKueueInstance != nil {
 			restoreKueueConfig(ctx, initialKueueInstance.Spec.Config, kubeClient)
@@ -995,14 +997,15 @@ var _ = Describe("DRA Extended Resources", Label("operator", "dra", "dra-extende
 
 			DeferCleanup(func(cleanupCtx context.Context) {
 				By("Restoring original DeviceClass CEL expression in cleanup")
-				dcCleanup, err := kubeClient.ResourceV1().DeviceClasses().Get(cleanupCtx, draDeviceClassName, metav1.GetOptions{})
-				if err != nil {
-					return
-				}
-				if len(dcCleanup.Spec.Selectors) > 0 && dcCleanup.Spec.Selectors[0].CEL != nil {
-					dcCleanup.Spec.Selectors[0].CEL.Expression = originalExpression
-					_, _ = kubeClient.ResourceV1().DeviceClasses().Update(cleanupCtx, dcCleanup, metav1.UpdateOptions{})
-				}
+				Eventually(func(g Gomega) {
+					dcCleanup, err := kubeClient.ResourceV1().DeviceClasses().Get(cleanupCtx, draDeviceClassName, metav1.GetOptions{})
+					g.Expect(err).NotTo(HaveOccurred(), "failed to get DeviceClass for CEL restoration")
+					if len(dcCleanup.Spec.Selectors) > 0 && dcCleanup.Spec.Selectors[0].CEL != nil {
+						dcCleanup.Spec.Selectors[0].CEL.Expression = originalExpression
+						_, err = kubeClient.ResourceV1().DeviceClasses().Update(cleanupCtx, dcCleanup, metav1.UpdateOptions{})
+						g.Expect(err).NotTo(HaveOccurred(), "failed to restore DeviceClass CEL expression")
+					}
+				}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "DeviceClass CEL restoration failed")
 			})
 
 			By("Patching DeviceClass with invalid CEL expression (type == 'tpu' matches no devices)")
@@ -1264,12 +1267,13 @@ var _ = Describe("DRA Extended Resources", Label("operator", "dra", "dra-extende
 
 			DeferCleanup(func(cleanupCtx context.Context) {
 				By("Restoring extendedResourceName on DeviceClass in cleanup")
-				dcCleanup, err := kubeClient.ResourceV1().DeviceClasses().Get(cleanupCtx, draDeviceClassName, metav1.GetOptions{})
-				if err != nil {
-					return
-				}
-				dcCleanup.Spec.ExtendedResourceName = &originalERName
-				_, _ = kubeClient.ResourceV1().DeviceClasses().Update(cleanupCtx, dcCleanup, metav1.UpdateOptions{})
+				Eventually(func(g Gomega) {
+					dcCleanup, err := kubeClient.ResourceV1().DeviceClasses().Get(cleanupCtx, draDeviceClassName, metav1.GetOptions{})
+					g.Expect(err).NotTo(HaveOccurred(), "failed to get DeviceClass for extendedResourceName restoration")
+					dcCleanup.Spec.ExtendedResourceName = &originalERName
+					_, err = kubeClient.ResourceV1().DeviceClasses().Update(cleanupCtx, dcCleanup, metav1.UpdateOptions{})
+					g.Expect(err).NotTo(HaveOccurred(), "failed to restore extendedResourceName on DeviceClass")
+				}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "DeviceClass extendedResourceName restoration failed")
 			})
 
 			By("Removing extendedResourceName from DeviceClass")
