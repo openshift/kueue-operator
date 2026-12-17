@@ -630,13 +630,16 @@ type Preemption struct {
 type Resources struct {
 	// deviceClassMappings defines mappings from Kubernetes DeviceClass names
 	// to Kueue resource names for DRA quota tracking in ClusterQueues.
-	// Each DeviceClass name can only appear in one mapping.
+	// A DeviceClass name can appear in more than one mapping only when each of
+	// those mappings charges a distinct consumable capacity dimension, which lets
+	// one DeviceClass (for example, gpu.example.com) be tracked as separate quota
+	// resources such as gpu.memory and gpu.compute.
 	// deviceClassMappings is limited to a maximum of 16 items.
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:XValidation:rule="self.all(m1, m1.deviceClassNames.all(d, self.all(m2, m2 == m1 || !m2.deviceClassNames.exists(e, e == d))))",message="each DeviceClass name can only appear in one mapping"
+	// +kubebuilder:validation:XValidation:rule="self.all(m1, self.all(m2, m1 == m2 || !m1.deviceClassNames.exists(d, m2.deviceClassNames.exists(e, e == d)) || (has(m1.sources) && m1.sources.size() > 0 && has(m2.sources) && m2.sources.size() > 0 && m1.sources.all(s1, has(s1.type) && s1.type == 'Capacity' && has(s1.capacity)) && m2.sources.all(s2, has(s2.type) && s2.type == 'Capacity' && has(s2.capacity)) && m1.sources.all(s1, m2.sources.all(s2, s1.capacity.name != s2.capacity.name)))))",message="a DeviceClass name may appear in more than one mapping only when every such mapping uses a distinct Capacity source name"
 	// +optional
 	DeviceClassMappings []DeviceClassMapping `json:"deviceClassMappings,omitempty"`
 }
@@ -684,10 +687,11 @@ type DeviceClassMapping struct {
 	// The operator automatically enables the KueueDRAIntegrationConsumableCapacity
 	// feature gate for Capacity sources when the Kubernetes
 	// DRAConsumableCapacity feature gate is enabled.
-	// Limited to one source per mapping in this release. Future releases may support
-	// multiple capacity sources per mapping to enable multi-dimensional quota accounting
-	// (e.g., tracking both GPU memory and compute cores as separate dimensions within a
-	// single resource pool, as described in KEP-2941).
+	// Limited to one source per mapping. Multi-dimensional quota accounting
+	// (KEP-2941) is expressed with one mapping per dimension: repeat the DeviceClass
+	// in several mappings, each with its own Capacity source name (for example memory
+	// and compute), which yields separate quota resources such as gpu.memory and
+	// gpu.compute for the same gpu.example.com.
 	// +listType=map
 	// +listMapKey=type
 	// +kubebuilder:validation:MinItems=1
