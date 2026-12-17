@@ -32,7 +32,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = Describe("Custom Labels", Label("custom-labels"), Ordered, func() {
+var _ = Describe("Custom Labels", Label("custom-labels"), Ordered, ContinueOnFailure, func() {
 	var (
 		initialKueueInstance *ssv1.Kueue
 		curlPod              *corev1.Pod

@@ -47,7 +47,7 @@ const (
 	visibilityLQName = "local-queue"
 )
 
-var _ = Describe("VisibilityOnDemand", Label("visibility-on-demand"), Ordered, func() {
+var _ = Describe("VisibilityOnDemand", Label("visibility-on-demand"), Ordered, ContinueOnFailure, func() {
 
 	When("kueue.openshift.io/allow-nominal-concurrency-shares-update annotation is set to true", func() {
 		labelKey := testutils.OpenShiftManagedLabel

@@ -72,7 +72,7 @@ const (
 	ccMissingDependency  = "DRA Consumable Capacity requires Kubernetes 1.36+ (OCP 4.23+) and the DRAConsumableCapacity feature gate to be enabled"
 )
 
-var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacity"), Ordered, func() {
+var _ = Describe("DRA Consumable Capacity", Label("dra", "dra-consumable-capacity"), Ordered, ContinueOnFailure, func() {
 	var (
 		initialKueueInstance *ssv1.Kueue
 		initialConfigMapData string

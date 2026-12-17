@@ -45,7 +45,7 @@ const (
 	monitoringNamespace      = "openshift-monitoring"
 )
 
-var _ = Describe("Kueue Metrics", Label("metrics"), Ordered, func() {
+var _ = Describe("Kueue Metrics", Label("metrics"), Ordered, ContinueOnFailure, func() {
 	var curlPod *corev1.Pod
 
 	BeforeAll(func() {
@@ -225,7 +225,7 @@ var _ = Describe("Kueue Metrics", Label("metrics"), Ordered, func() {
 	Context("Metrics Endpoint", func() {
 		It("should return valid metrics over HTTPS", func() {
 			By("Executing curl command in monitoring pod")
-			curlCmd := fmt.Sprintf("curl -s -k -v --cacert /etc/metrics-certs/ca.crt -H \"Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)\" https://%s.%s.svc.cluster.local:%d/metrics",
+			curlCmd := fmt.Sprintf("curl -s -k -v --max-time 10 --cacert /etc/metrics-certs/ca.crt -H \"Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)\" https://%s.%s.svc.cluster.local:%d/metrics",
 				metricsServiceName, testutils.OperatorNamespace, metricsPort)
 			cmd := []string{"/bin/sh", "-c", curlCmd}
 
@@ -252,7 +252,7 @@ var _ = Describe("Kueue Metrics", Label("metrics"), Ordered, func() {
 
 		It("should expose kueue-specific metrics", func() {
 			By("Executing curl command in monitoring pod")
-			curlCmd := fmt.Sprintf("curl -s -k --cacert /etc/metrics-certs/ca.crt -H \"Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)\" https://%s.%s.svc.cluster.local:%d/metrics",
+			curlCmd := fmt.Sprintf("curl -s -k --max-time 10 --cacert /etc/metrics-certs/ca.crt -H \"Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)\" https://%s.%s.svc.cluster.local:%d/metrics",
 				metricsServiceName, testutils.OperatorNamespace, metricsPort)
 			cmd := []string{"/bin/sh", "-c", curlCmd}
 

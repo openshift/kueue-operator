@@ -56,7 +56,7 @@ type cohortTestEnv struct {
 	LQML        *kueuev1beta2.LocalQueue
 }
 
-var _ = Describe("Hierarchical Cohorts", Label("cohort"), Ordered, func() {
+var _ = Describe("Hierarchical Cohorts", Label("cohort"), Ordered, ContinueOnFailure, func() {
 	normalizePolicy := func(p ssv1.PreemptionPolicy) ssv1.PreemptionPolicy {
 		if p == "" {
 			return ssv1.PreemptionStrategyClassical

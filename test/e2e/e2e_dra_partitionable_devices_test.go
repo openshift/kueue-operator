@@ -119,7 +119,7 @@ func verifyCQGPUMemory(ctx context.Context, cqName string, expectedBytes int64) 
 	}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed())
 }
 
-var _ = Describe("DRA Partitionable Devices", Label("operator", "dra-pd"), Ordered, func() {
+var _ = Describe("DRA Partitionable Devices", Label("operator", "dra-pd"), Ordered, ContinueOnFailure, func() {
 	var (
 		initialKueueInstance *ssv1.Kueue
 		migMemoryBytes       int64  // 1g.10gb memory in bytes
@@ -432,6 +432,35 @@ var _ = Describe("DRA Partitionable Devices", Label("operator", "dra-pd"), Order
 			fmt.Sprintf("device.attributes['gpu.nvidia.com'].profile == '%s'", migProfile))
 		_, err := kubeClient.ResourceV1().ResourceClaimTemplates(ns.Name).Create(ctx, rct, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
+
+		By("Registering cleanup to restore counter sources if the spec fails")
+		DeferCleanup(func(cleanupCtx context.Context) {
+			By("Ensuring counter sources are restored in cleanup")
+			inst, err := clients.KueueClient.KueueV1().Kueues().Get(cleanupCtx, "cluster", metav1.GetOptions{})
+			if err != nil {
+				return
+			}
+			inst.Spec.Config.Resources.DeviceClassMappings = []ssv1.DeviceClassMapping{
+				{
+					Name:             pdLogicalResource,
+					DeviceClassNames: []ssv1.DeviceClassName{pdGpuDeviceClass, pdMigDeviceClass},
+					Sources: []ssv1.DeviceClassSourceConfig{
+						{
+							Type: ssv1.DeviceClassSourceTypeCounter,
+							Counter: ssv1.DeviceClassCounterSource{
+								Name:   "memory",
+								Driver: pdDriverName,
+								DeviceSelector: ssv1.DeviceSelector{
+									Type: ssv1.DeviceSelectorTypeCEL,
+									CEL:  ssv1.CELDeviceSelector{Expression: "device.driver == 'gpu.nvidia.com'"},
+								},
+							},
+						},
+					},
+				},
+			}
+			applyKueueConfig(cleanupCtx, inst.Spec.Config, kubeClient)
+		})
 
 		By("Removing sources from Kueue CR")
 		kueueInstance, err := clients.KueueClient.KueueV1().Kueues().Get(ctx, "cluster", metav1.GetOptions{})

@@ -30,7 +30,7 @@ import (
 	upstreamkueueclient "sigs.k8s.io/kueue/client-go/clientset/versioned"
 )
 
-var _ = Describe("Scheduling Gate", Label("scheduling-gate"), Ordered, func() {
+var _ = Describe("Scheduling Gate", Label("scheduling-gate"), Ordered, ContinueOnFailure, func() {
 	var (
 		testNamespace         = "scheduling-gate-test"
 		nonExistentQueue      = "non-existent-queue"

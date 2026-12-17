@@ -32,7 +32,7 @@ import (
 	upstreamkueueclient "sigs.k8s.io/kueue/client-go/clientset/versioned"
 )
 
-var _ = Describe("ManagedJobsNamespaceSelectorAlwaysRespected", Label("managed-jobs-ns-selector"), Ordered, func() {
+var _ = Describe("ManagedJobsNamespaceSelectorAlwaysRespected", Label("managed-jobs-ns-selector"), Ordered, ContinueOnFailure, func() {
 	When("labelPolicy=None with managed namespace selector", func() {
 		var (
 			managedNs            *corev1.Namespace

@@ -42,7 +42,7 @@ var (
 	defaultLocalQueueClean func()
 )
 
-var _ = Describe("LocalQueueDefaulting", Label("local-queue-default"), Ordered, func() {
+var _ = Describe("LocalQueueDefaulting", Label("local-queue-default"), Ordered, ContinueOnFailure, func() {
 	When("labelPolicy=None and LocalQueue default in a managed namespace", func() {
 		var initialKueueInstance *kueueoperatorv1.Kueue
 

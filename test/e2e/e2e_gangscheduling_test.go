@@ -40,7 +40,7 @@ import (
 	kueuev1beta2 "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 )
 
-var _ = Describe("Gangscheduling", Label("gangscheduling"), Ordered, func() {
+var _ = Describe("Gangscheduling", Label("gangscheduling"), Ordered, ContinueOnFailure, func() {
 	var (
 		initialKueueInstance *ssv1.Kueue
 		gangLocalQueueName   = "local-queue"
