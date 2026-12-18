@@ -25,7 +25,7 @@ type ControllerMetricsApplyConfiguration struct {
 	// customLabels configures additional labels for kueue prometheus metrics.
 	// For each customLabel, kueue reads a value from the specified kubernetes label or
 	// annotation on the source kind and exposes it with the new prometheus label.
-	// A maximum of 6 labels are allowed per SourceKind with up to 18 labels defined in total.
+	// A maximum of 6 labels are allowed per SourceKind (2 for Workload), with up to 20 labels defined in total.
 	// Label names must be unique across all entries regardless of sourceKind.
 	CustomLabels []ControllerMetricsCustomLabelApplyConfiguration `json:"customLabels,omitempty"`
 }

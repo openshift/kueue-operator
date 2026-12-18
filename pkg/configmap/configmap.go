@@ -390,7 +390,8 @@ func buildControllerMetrics(cm kueue.ControllerManager) []configapi.ControllerMe
 	labels := make([]configapi.ControllerMetricsCustomLabel, 0, len(cm.Metrics.CustomLabels))
 	for _, l := range cm.Metrics.CustomLabels {
 		entry := configapi.ControllerMetricsCustomLabel{
-			Name: l.Name,
+			Name:          l.Name,
+			TrackedValues: l.TrackedValues,
 		}
 		if l.SourceKey.SourceType == kueue.SourceAnnotation {
 			entry.SourceAnnotationKey = l.SourceKey.Annotation.Key

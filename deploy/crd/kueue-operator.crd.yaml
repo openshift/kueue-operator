@@ -159,7 +159,7 @@ spec:
                               customLabels configures additional labels for kueue prometheus metrics.
                               For each customLabel, kueue reads a value from the specified kubernetes label or
                               annotation on the source kind and exposes it with the new prometheus label.
-                              A maximum of 6 labels are allowed per SourceKind with up to 18 labels defined in total.
+                              A maximum of 6 labels are allowed per SourceKind (2 for Workload), with up to 20 labels defined in total.
                               Label names must be unique across all entries regardless of sourceKind.
                             items:
                               description: ControllerMetricsCustomLabel defines a
@@ -251,19 +251,36 @@ spec:
                                 sourceKind:
                                   description: |-
                                     sourceKind is the object kind from which the label value should be sourced.
-                                    Up to 6 labels are allowed for each source kinds.
-                                    The allowed values are Cohort, LocalQueue and ClusterQueue.
+                                    Up to 6 labels are allowed for each source kind (2 for Workload).
+                                    The allowed values are Cohort, LocalQueue, ClusterQueue and Workload.
                                   enum:
                                   - Cohort
                                   - LocalQueue
                                   - ClusterQueue
+                                  - Workload
                                   type: string
+                                trackedValues:
+                                  description: |-
+                                    trackedValues limits the label to the listed values. Other values are reported as
+                                    "kueue.x-k8s.io/_UNTRACKED_VALUE_". Workload labels require 1 to 12 values;
+                                    other source kinds allow up to 16 values, or omit this field to allow any value.
+                                  items:
+                                    type: string
+                                  maxItems: 16
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-type: set
                               required:
                               - name
                               - sourceKey
                               - sourceKind
                               type: object
-                            maxItems: 18
+                              x-kubernetes-validations:
+                              - message: sourceKind Workload requires 1 to 12 trackedValues
+                                rule: self.sourceKind != 'Workload' || (has(self.trackedValues)
+                                  && size(self.trackedValues) >= 1 && size(self.trackedValues)
+                                  <= 12)
+                            maxItems: 20
                             minItems: 1
                             type: array
                             x-kubernetes-list-map-keys:
@@ -282,6 +299,10 @@ spec:
                                 Cohort
                               rule: self.filter(x, x.sourceKind == 'Cohort').size()
                                 <= 6
+                            - message: at most 2 labels are allowed for sourceKind
+                                Workload
+                              rule: self.filter(x, x.sourceKind == 'Workload').size()
+                                <= 2
                         type: object
                     type: object
                   gangScheduling:
