@@ -110,6 +110,45 @@ spec:
 1. Set KUEUE_IMAGE to point to your kueue image you want to test
 1. make deploy-cert-manager test-e2e
 
+### E2E Test on kind (upstream OLM)
+
+You can install the operator on a local [kind](https://kind.sigs.k8s.io/) cluster through
+upstream OLM, without an OpenShift cluster. `hack/kind-olm-deploy.sh` does the setup:
+
+1. Creates the kind cluster if it does not exist (`KIND_CLUSTER_NAME`, default `kind`).
+1. Downloads `operator-sdk` into `bin/` and installs upstream OLM with `operator-sdk olm install`.
+1. Installs upstream cert-manager (`CERT_MANAGER_VERSION`, default `v1.17.0`).
+1. Installs the operator bundle with `operator-sdk run bundle` into `openshift-kueue-operator`
+   (AllNamespaces install mode).
+1. Applies the Kueue CR from `test/e2e/bindata/assets/08_kueue_default.yaml` and waits for
+   `kueue-controller-manager`.
+
+```sh
+make deploy-kind
+make ginkgo
+KUBECONFIG=$HOME/.kube/config bin/ginkgo --keep-going --timeout=120m \
+  --label-filter='!disruptive && !flaky && !dra' -v ./test/e2e/...
+make undeploy-kind
+```
+
+If you don't set `BUNDLE_IMAGE`, the script uses the newest
+`quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-bundle-dev-main:<commit-sha>` image built
+from a commit in your local git history. This needs `skopeo`. To test your own build, set
+`BUNDLE_IMAGE=<your-bundle-image>`. Set `KUEUE_CR=none` to skip creating the Kueue CR.
+
+`make undeploy-kind` removes the operator, the `openshift-kueue-operator` namespace and the
+`kueue.x-k8s.io` CRDs. It keeps the cluster, OLM and cert-manager. Run `kind delete cluster` to remove
+everything.
+
+Known differences from OpenShift:
+
+- `KUBECONFIG` must be set explicitly for the e2e suite. It does not fall back to `~/.kube/config`.
+- The `Kueue` CR reports `Degraded=True` (`MissingDependencies`) when the JobSet or LeaderWorkerSet
+  integrations are enabled and those operators are not installed.
+- The operator logs that `infrastructures.config.openshift.io` is missing and falls back to HA
+  leader-election settings.
+- DRA tests (`dra` label) need a DRA driver, which kind does not have by default.
+
 
 ### Enable Webhooks on Opt-In Namespaces
 
