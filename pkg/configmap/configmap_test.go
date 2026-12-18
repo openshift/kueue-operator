@@ -116,11 +116,21 @@ webhook:
 								},
 							},
 							{
-								Name:       "environment",
-								SourceKind: kueue.SourceKindClusterQueue,
+								Name:          "environment",
+								SourceKind:    kueue.SourceKindClusterQueue,
+								TrackedValues: []string{"dev", "prod"},
 								SourceKey: kueue.SourceKey{
 									SourceType: kueue.SourceLabel,
 									Label:      kueue.SourceKeyLabel{Key: "environment"},
+								},
+							},
+							{
+								Name:          "workload_team",
+								SourceKind:    kueue.SourceKindWorkload,
+								TrackedValues: []string{"alpha", "beta"},
+								SourceKey: kueue.SourceKey{
+									SourceType: kueue.SourceLabel,
+									Label:      kueue.SourceKeyLabel{Key: "team"},
 								},
 							},
 						},
@@ -175,6 +185,15 @@ metrics:
   - name: environment
     sourceKind: ClusterQueue
     sourceLabelKey: environment
+    trackedValues:
+    - dev
+    - prod
+  - name: workload_team
+    sourceKind: Workload
+    sourceLabelKey: team
+    trackedValues:
+    - alpha
+    - beta
   enableClusterQueueResources: true
 namespace: test
 webhook:
