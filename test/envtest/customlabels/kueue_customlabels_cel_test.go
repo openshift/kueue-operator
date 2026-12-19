@@ -18,6 +18,7 @@ package envtest
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	kueueclient "github.com/openshift/kueue-operator/pkg/generated/clientset/versioned"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
@@ -93,7 +95,7 @@ func customLabels(n int, kind kueueopv1.SourceKind) []kueueopv1.ControllerMetric
 	labels := make([]kueueopv1.ControllerMetricsCustomLabel, 0, n)
 	for i := 0; i < n; i++ {
 		name := fmt.Sprintf("label_%d", i)
-		labels = append(labels, kueueopv1.ControllerMetricsCustomLabel{
+		label := kueueopv1.ControllerMetricsCustomLabel{
 			Name:       name,
 			SourceKind: kind,
 			SourceKey: kueueopv1.SourceKey{
@@ -102,9 +104,21 @@ func customLabels(n int, kind kueueopv1.SourceKind) []kueueopv1.ControllerMetric
 					Key: name,
 				},
 			},
-		})
+		}
+		if kind == kueueopv1.SourceKindWorkload {
+			label.TrackedValues = []string{"known"}
+		}
+		labels = append(labels, label)
 	}
 	return labels
+}
+
+func trackedValues(n int) []string {
+	values := make([]string, n)
+	for i := range values {
+		values[i] = fmt.Sprintf("value_%d", i)
+	}
+	return values
 }
 
 // setCustomLabels fetches the current cluster Kueue and updates it with the given
@@ -122,6 +136,76 @@ func setCustomLabels(ctx context.Context, labels []kueueopv1.ControllerMetricsCu
 }
 
 var _ = Describe("CustomLabelsCEL", func() {
+	It("should reject a Workload label without tracked values", func(ctx context.Context) {
+		labels := customLabels(1, kueueopv1.SourceKindWorkload)
+		labels[0].TrackedValues = nil
+		err := setCustomLabels(ctx, labels)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want invalid for missing tracked values: %v", err)
+		Expect(err.Error()).To(ContainSubstring("sourceKind Workload requires 1 to 12 trackedValues"))
+	})
+
+	It("should reject an explicitly empty tracked values list", func(ctx context.Context) {
+		Expect(setCustomLabels(ctx, customLabels(1, kueueopv1.SourceKindClusterQueue))).To(Succeed())
+		patch := []byte(`[{"op":"add","path":"/spec/config/controllerManager/metrics/customLabels/0/trackedValues","value":[]}]`)
+		_, err := clients.KueueV1().Kueues().Patch(ctx, "cluster", types.JSONPatchType, patch, metav1.PatchOptions{})
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want invalid for an explicitly empty list: %v", err)
+	})
+
+	It("should accept twelve tracked values and reject thirteen for Workload", func(ctx context.Context) {
+		labels := customLabels(1, kueueopv1.SourceKindWorkload)
+		labels[0].TrackedValues = trackedValues(12)
+		Expect(setCustomLabels(ctx, labels)).To(Succeed())
+
+		labels[0].TrackedValues = trackedValues(13)
+		err := setCustomLabels(ctx, labels)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want invalid for thirteen tracked values: %v", err)
+		Expect(err.Error()).To(ContainSubstring("sourceKind Workload requires 1 to 12 trackedValues"))
+	})
+
+	It("should accept sixteen tracked values and reject seventeen for other source kinds", func(ctx context.Context) {
+		labels := customLabels(1, kueueopv1.SourceKindClusterQueue)
+		labels[0].TrackedValues = trackedValues(16)
+		Expect(setCustomLabels(ctx, labels)).To(Succeed())
+
+		labels[0].TrackedValues = trackedValues(17)
+		err := setCustomLabels(ctx, labels)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want invalid for seventeen tracked values: %v", err)
+	})
+
+	It("should reject duplicate tracked values", func(ctx context.Context) {
+		labels := customLabels(1, kueueopv1.SourceKindWorkload)
+		labels[0].TrackedValues = []string{"known", "known"}
+		err := setCustomLabels(ctx, labels)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want invalid for duplicate tracked values: %v", err)
+	})
+
+	It("should reject more than two Workload labels", func(ctx context.Context) {
+		err := setCustomLabels(ctx, customLabels(3, kueueopv1.SourceKindWorkload))
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "want invalid for three Workload labels: %v", err)
+		Expect(err.Error()).To(ContainSubstring("at most 2 labels are allowed for sourceKind Workload"))
+	})
+
+	It("should allow the full twenty-label configuration", func(ctx context.Context) {
+		var labels []kueueopv1.ControllerMetricsCustomLabel
+		for _, group := range []struct {
+			kind  kueueopv1.SourceKind
+			count int
+		}{
+			{kueueopv1.SourceKindClusterQueue, 6},
+			{kueueopv1.SourceKindLocalQueue, 6},
+			{kueueopv1.SourceKindCohort, 6},
+			{kueueopv1.SourceKindWorkload, 2},
+		} {
+			entries := customLabels(group.count, group.kind)
+			for i := range entries {
+				entries[i].Name = fmt.Sprintf("%s_%d", strings.ToLower(string(group.kind)), i)
+			}
+			labels = append(labels, entries...)
+		}
+		Expect(labels).To(HaveLen(20))
+		Expect(setCustomLabels(ctx, labels)).To(Succeed())
+	})
+
 	It("should allow exactly 6 labels for a single source kind", func(ctx context.Context) {
 		By("setting 6 LocalQueue-sourced labels")
 		err = setCustomLabels(ctx, customLabels(6, kueueopv1.SourceKindLocalQueue))

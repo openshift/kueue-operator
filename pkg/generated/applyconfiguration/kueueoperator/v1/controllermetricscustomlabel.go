@@ -36,9 +36,13 @@ type ControllerMetricsCustomLabelApplyConfiguration struct {
 	// new custom prometheus label.
 	SourceKey *SourceKeyApplyConfiguration `json:"sourceKey,omitempty"`
 	// sourceKind is the object kind from which the label value should be sourced.
-	// Up to 6 labels are allowed for each source kinds.
-	// The allowed values are Cohort, LocalQueue and ClusterQueue.
+	// Up to 6 labels are allowed for each source kind (2 for Workload).
+	// The allowed values are Cohort, LocalQueue, ClusterQueue and Workload.
 	SourceKind *kueueoperatorv1.SourceKind `json:"sourceKind,omitempty"`
+	// trackedValues limits the label to the listed values. Other values are reported as
+	// "kueue.x-k8s.io/_UNTRACKED_VALUE_". Workload labels require 1 to 12 values;
+	// other source kinds allow up to 16 values, or omit this field to allow any value.
+	TrackedValues []string `json:"trackedValues,omitempty"`
 }
 
 // ControllerMetricsCustomLabelApplyConfiguration constructs a declarative configuration of the ControllerMetricsCustomLabel type for use with
@@ -68,5 +72,15 @@ func (b *ControllerMetricsCustomLabelApplyConfiguration) WithSourceKey(value *So
 // If called multiple times, the SourceKind field is set to the value of the last call.
 func (b *ControllerMetricsCustomLabelApplyConfiguration) WithSourceKind(value kueueoperatorv1.SourceKind) *ControllerMetricsCustomLabelApplyConfiguration {
 	b.SourceKind = &value
+	return b
+}
+
+// WithTrackedValues adds the given value to the TrackedValues field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the TrackedValues field.
+func (b *ControllerMetricsCustomLabelApplyConfiguration) WithTrackedValues(values ...string) *ControllerMetricsCustomLabelApplyConfiguration {
+	for i := range values {
+		b.TrackedValues = append(b.TrackedValues, values[i])
+	}
 	return b
 }

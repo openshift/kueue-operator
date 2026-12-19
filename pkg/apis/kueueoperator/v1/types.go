@@ -129,26 +129,28 @@ type ControllerMetrics struct {
 	// customLabels configures additional labels for kueue prometheus metrics.
 	// For each customLabel, kueue reads a value from the specified kubernetes label or
 	// annotation on the source kind and exposes it with the new prometheus label.
-	// A maximum of 6 labels are allowed per SourceKind with up to 18 labels defined in total.
+	// A maximum of 6 labels are allowed per SourceKind (2 for Workload), with up to 20 labels defined in total.
 	// Label names must be unique across all entries regardless of sourceKind.
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=18
+	// +kubebuilder:validation:MaxItems=20
 	// +kubebuilder:validation:XValidation:rule="self.filter(x, x.sourceKind == 'ClusterQueue').size() <= 6",message="at most 6 labels are allowed for sourceKind ClusterQueue"
 	// +kubebuilder:validation:XValidation:rule="self.filter(x, x.sourceKind == 'LocalQueue').size() <= 6",message="at most 6 labels are allowed for sourceKind LocalQueue"
 	// +kubebuilder:validation:XValidation:rule="self.filter(x, x.sourceKind == 'Cohort').size() <= 6",message="at most 6 labels are allowed for sourceKind Cohort"
+	// +kubebuilder:validation:XValidation:rule="self.filter(x, x.sourceKind == 'Workload').size() <= 2",message="at most 2 labels are allowed for sourceKind Workload"
 	// +listType=map
 	// +listMapKey=name
 	// +optional
 	CustomLabels []ControllerMetricsCustomLabel `json:"customLabels,omitempty"`
 }
 
-// +kubebuilder:validation:Enum=Cohort;LocalQueue;ClusterQueue
+// +kubebuilder:validation:Enum=Cohort;LocalQueue;ClusterQueue;Workload
 type SourceKind string
 
 const (
 	SourceKindCohort       SourceKind = "Cohort"
 	SourceKindLocalQueue   SourceKind = "LocalQueue"
 	SourceKindClusterQueue SourceKind = "ClusterQueue"
+	SourceKindWorkload     SourceKind = "Workload"
 )
 
 // +kubebuilder:validation:Enum=Label;Annotation
@@ -160,6 +162,7 @@ const (
 )
 
 // ControllerMetricsCustomLabel defines a custom Prometheus label and its value source.
+// +kubebuilder:validation:XValidation:rule="self.sourceKind != 'Workload' || (has(self.trackedValues) && size(self.trackedValues) >= 1 && size(self.trackedValues) <= 12)",message="sourceKind Workload requires 1 to 12 trackedValues"
 type ControllerMetricsCustomLabel struct {
 	// name is the sufix used to construct the Prometheus metric label name.
 	// Kueue prepends "custom_" to this name to form the full Prometheus label name
@@ -178,10 +181,19 @@ type ControllerMetricsCustomLabel struct {
 	SourceKey SourceKey `json:"sourceKey,omitzero"`
 
 	// sourceKind is the object kind from which the label value should be sourced.
-	// Up to 6 labels are allowed for each source kinds.
-	// The allowed values are Cohort, LocalQueue and ClusterQueue.
+	// Up to 6 labels are allowed for each source kind (2 for Workload).
+	// The allowed values are Cohort, LocalQueue, ClusterQueue and Workload.
 	// +required
 	SourceKind SourceKind `json:"sourceKind,omitempty"`
+
+	// trackedValues limits the label to the listed values. Other values are reported as
+	// "kueue.x-k8s.io/_UNTRACKED_VALUE_". Workload labels require 1 to 12 values;
+	// other source kinds allow up to 16 values, or omit this field to allow any value.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=set
+	// +optional
+	TrackedValues []string `json:"trackedValues,omitempty"`
 }
 
 // +kubebuilder:validation:XValidation:rule="self.sourceType == 'Label' ? has(self.label) : !has(self.label)",message="label is required when sourceType is Label, and forbidden otherwise"
