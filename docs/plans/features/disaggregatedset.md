@@ -110,8 +110,8 @@ These cases are planned and not implemented: the operator change does not includ
 | E5 | Whole-slice preemption | A higher-priority Job preempts exactly one slice; the other slice keeps its Pods; the slice is re-admitted when the Job is deleted | Planned |
 | E6 | Slice scaling | Scaling to three slices adds a gated slice; scaling to one releases the quota of removed slices | Planned |
 | E7 | Scale through zero | At zero replicas the slice Workloads are deleted and the quota is released; scaling up admits new slices | Planned |
-| E8 | Rollout | A template change that keeps the Pod shape rolls out within the admitted quota and keeps the slice Workloads | Planned |
-| E9 | Validation | `maxSurge` above zero, `subRoles`, a queue name in role metadata, and replica or resource changes of a running DisaggregatedSet are rejected | Planned |
+| E8 | Rollout | A template change that keeps the Pod shape rolls out within the admitted quota and keeps the slice Workloads | Skipped — requires LWS >= 1.2: the rollout controller for DisaggregatedSet is not included in the stable-v1.1 OLM channel used by CI |
+| E9 | Validation | `maxSurge` above zero, `subRoles`, a queue name in role metadata, and replica or resource changes of a running DisaggregatedSet are rejected | Skipped — requires LWS with DisaggregatedSet validating webhook support |
 | E10 | Unmanaged namespace | A DisaggregatedSet in a namespace without `kueue.openshift.io/managed=true` gets no Workloads and no gates | Planned |
 | E11 | No queue name | With `spec.config.workloadManagement.labelPolicy: QueueName`, in a managed namespace without a default LocalQueue, a DisaggregatedSet without a queue name gets no Workloads (`None` renders `manageJobsWithoutQueueName: true`, which manages workloads without a queue name) | Planned |
 | E12 | Existing integrations | A Job, a Pod and a LeaderWorkerSet are admitted while the integration is enabled | Planned |
