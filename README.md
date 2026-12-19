@@ -54,24 +54,74 @@ on the Kueue release policy.
 
 ### Operator Bundle Development
 
-1. Login into podman and have a repository created for the operator bundle.
+For development, use the developer bundle, `bundle.developer.Dockerfile`. It
+works like the release `bundle.Dockerfile`, but it takes the operator, operand
+and must-gather images from `related_images.developer.json` instead of
+`related_images.json`. While the bundle builds, it rewrites the
+`registry.redhat.io` image references in the CSV to the images listed in that
+file.
 
-1. Set BUNDLE_IMAGE to point to your repostory and a tag of choice
+1. Log in to your registry with podman and create repositories for the
+   operator, operand, must-gather and bundle images.
 
-1. Run `make bundle-generate` to generate the bundle manifests
+1. Build and push the images you want to test:
 
-1. Run `make bundle-build` to build the `bundle.Dockerfile`.
+   ```sh
+   export OPERATOR_IMAGE=quay.io/<user>/kueue-operator:dev
+   export KUEUE_IMAGE=quay.io/<user>/kueue:dev
+   export MUST_GATHER_IMAGE=quay.io/<user>/kueue-must-gather:dev
 
-1. Run `make bundle-push` to push the bundle image to your repository.
+   make operator-build operator-push
+   podman build -f Dockerfile.kueue -t ${KUEUE_IMAGE} . && podman push ${KUEUE_IMAGE}
+   make build-must push-must
+   ```
 
-1. Run `make deploy-cert-manager` to deploy OperatorGroup and Subscription in cert-manager-operator namespace.
+   You don't have to rebuild every image. Wherever you leave an entry
+   unchanged, the bundle uses the existing image (by default, the latest
+   Konflux build from `main`).
 
-1. Set OPERATOR_NAMESPACE, i.e, "kueue-operator"
+1. Point `related_images.developer.json` at your images:
 
-1. Run `oc new-project $OPERATOR_NAMESPACE` to create a namespace for the operaotr 
+   ```json
+   [
+     { "name": "operator",    "image": "quay.io/<user>/kueue-operator:dev" },
+     { "name": "must-gather", "image": "quay.io/<user>/kueue-must-gather:dev" },
+     { "name": "operand",     "image": "quay.io/<user>/kueue:dev" }
+   ]
+   ```
 
-1. Run `operator-sdk run bundle --namespace $OPERATOR_NAMESPACE ${BUNDLE_IMAGE}`
-to deploy operator to $OPERATOR_NAMESPACE
+   Don't commit your personal images. Konflux builds the dev bundle from this
+   file on `main`.
+
+1. If you changed the API or the manifests, regenerate the bundle with
+   `make bundle-generate`. Leave the `registry.redhat.io` image references in
+   the CSV as they are, because the developer bundle build looks for those
+   exact strings when it replaces them.
+
+1. Build and push the developer bundle:
+
+   ```sh
+   export BUNDLE_IMAGE=quay.io/<user>/kueue-operator-bundle:dev
+   make bundle-build-dev bundle-push
+   ```
+
+   Don't use `make bundle-build` here. It builds the release
+   `bundle.Dockerfile`, which points at the `registry.redhat.io` images.
+
+1. Run `make deploy-cert-manager` to deploy the cert-manager OperatorGroup and
+   Subscription in the cert-manager-operator namespace.
+
+1. Create a namespace and install the bundle with `operator-sdk`:
+
+   ```sh
+   export OPERATOR_NAMESPACE=kueue-operator
+   oc new-project ${OPERATOR_NAMESPACE}
+   operator-sdk run bundle --namespace ${OPERATOR_NAMESPACE} ${BUNDLE_IMAGE}
+   ```
+
+   Make sure the cluster can pull all of the images (make the repositories
+   public or add a pull secret). To remove the operator, run
+   `operator-sdk cleanup kueue-operator --namespace ${OPERATOR_NAMESPACE}`.
 
 ### Local Development
 
