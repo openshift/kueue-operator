@@ -163,6 +163,7 @@ func RunOperator(ctx context.Context, cc *controllercmd.ControllerContext) error
 		openshiftConfigClient,
 		cc.EventRecorder,
 		os.Getenv("RELATED_IMAGE_OPERAND_IMAGE"),
+		os.Getenv("RELATED_IMAGE_CP_CREDS"),
 	)
 	if err != nil {
 		return err

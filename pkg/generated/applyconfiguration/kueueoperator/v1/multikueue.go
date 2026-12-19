@@ -29,6 +29,9 @@ type MultiKueueApplyConfiguration struct {
 	// that need MultiKueue support.
 	// externalFrameworks, if specified, must have at least one item and no more than 32 items.
 	ExternalFrameworks []ExternalFrameworkApplyConfiguration `json:"externalFrameworks,omitempty"`
+	// clusterProfile configures access to worker clusters through ClusterProfile objects.
+	// The ClusterProfiles must be available in the operator namespace.
+	ClusterProfile *ClusterProfileApplyConfiguration `json:"clusterProfile,omitempty"`
 }
 
 // MultiKueueApplyConfiguration constructs a declarative configuration of the MultiKueue type for use with
@@ -47,5 +50,13 @@ func (b *MultiKueueApplyConfiguration) WithExternalFrameworks(values ...*Externa
 		}
 		b.ExternalFrameworks = append(b.ExternalFrameworks, *values[i])
 	}
+	return b
+}
+
+// WithClusterProfile sets the ClusterProfile field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ClusterProfile field is set to the value of the last call.
+func (b *MultiKueueApplyConfiguration) WithClusterProfile(value *ClusterProfileApplyConfiguration) *MultiKueueApplyConfiguration {
+	b.ClusterProfile = value
 	return b
 }

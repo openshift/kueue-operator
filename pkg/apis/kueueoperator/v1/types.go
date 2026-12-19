@@ -859,4 +859,53 @@ type MultiKueue struct {
 	// +kubebuilder:validation:MinItems=1
 	// +optional
 	ExternalFrameworks []ExternalFramework `json:"externalFrameworks,omitempty"`
+	// clusterProfile configures access to worker clusters through ClusterProfile objects.
+	// The ClusterProfiles must be available in the operator namespace.
+	// +optional
+	ClusterProfile *ClusterProfile `json:"clusterProfile,omitempty"`
+}
+
+// ClusterProfile configures the access providers used by MultiKueue.
+type ClusterProfile struct {
+	// accessProviders maps ClusterProfile access provider names to credential plugins.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	AccessProviders []ClusterProfileAccessProvider `json:"accessProviders,omitempty"`
+}
+
+// ClusterProfileAccessProvider configures a credential plugin for a provider.
+type ClusterProfileAccessProvider struct {
+	// name must match the access provider name in ClusterProfile status.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Name string `json:"name"`
+	// execConfig describes how to run the credential plugin.
+	// +required
+	ExecConfig ClusterProfileExecConfig `json:"execConfig"`
+}
+
+// ClusterProfileExecConfig configures the client-go credential plugin.
+type ClusterProfileExecConfig struct {
+	// apiVersion is the ExecCredential API version used by the plugin.
+	// +kubebuilder:validation:Enum=client.authentication.k8s.io/v1
+	// +required
+	APIVersion string `json:"apiVersion"`
+	// command is the executable path in the Kueue manager container.
+	// The operator mounts the OCM cp-creds plugin at /plugins/cp-creds.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Command string `json:"command"`
+	// args are passed to the executable.
+	// +optional
+	Args []string `json:"args,omitempty"`
+	// provideClusterInfo passes the ClusterProfile's cluster information to the plugin.
+	// +optional
+	ProvideClusterInfo bool `json:"provideClusterInfo,omitempty"`
+	// interactiveMode must be Never because the manager runs without a terminal.
+	// +kubebuilder:validation:Enum=Never
+	// +required
+	InteractiveMode string `json:"interactiveMode"`
 }
