@@ -1,0 +1,107 @@
+# MultiKueue smoke test: one Job, one JobSet and one LeaderWorkerSet.
+# Apply on the HUB (namespace set with -n), in the MultiKueue namespace that has
+# a LocalQueue named `user-queue` on the hub and on every worker. Each object is
+# admitted on the hub through the MultiKueue AdmissionCheck and runs on a worker.
+# Remove from the list any framework not enabled in the Kueue CR. No runAsUser:
+# OpenShift restricted-v2 assigns a UID from the namespace range.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mk-smoke-job
+  labels:
+    kueue.x-k8s.io/queue-name: user-queue
+spec:
+  parallelism: 1
+  completions: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: c
+        image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+        command:
+        - sh
+        - -c
+        - echo hello from $(hostname); sleep 20
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+---
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: mk-smoke-jobset
+  labels:
+    kueue.x-k8s.io/queue-name: user-queue
+spec:
+  replicatedJobs:
+  - name: workers
+    replicas: 2
+    template:
+      spec:
+        parallelism: 1
+        completions: 1
+        backoffLimit: 0
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - name: c
+              image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+              command:
+              - sh
+              - -c
+              - sleep 20
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+---
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: mk-smoke-lws
+  labels:
+    kueue.x-k8s.io/queue-name: user-queue
+spec:
+  replicas: 1
+  leaderWorkerTemplate:
+    size: 2
+    workerTemplate:
+      spec:
+        containers:
+        - name: c
+          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+          command:
+          - sh
+          - -c
+          - sleep 3600
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+              - ALL
+            seccompProfile:
+              type: RuntimeDefault
