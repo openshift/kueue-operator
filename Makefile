@@ -124,6 +124,11 @@ operator-push:
 bundle-build: bundle-generate
 	${CONTAINER_TOOL} build -f bundle.Dockerfile -t ${BUNDLE_IMAGE}
 
+# Builds the developer bundle, which takes its images from related_images.developer.json.
+.PHONY: bundle-build-dev
+bundle-build-dev:
+	${CONTAINER_TOOL} build -f bundle.developer.Dockerfile -t ${BUNDLE_IMAGE} .
+
 .PHONY: bundle-push
 bundle-push:
 	${CONTAINER_TOOL} push ${BUNDLE_IMAGE}
