@@ -11,7 +11,7 @@ Install the operator on kind with `hack/kind-olm-deploy.sh` (wrapped by `make de
 ## Inputs (ask only if the user's request leaves them unclear)
 
 - **Bundle image**: defaults to the newest `quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-bundle-dev-main:<sha>` built from a commit in local git history. To test a custom build, pass `BUNDLE_IMAGE=...`.
-- **Test scope**: defaults to `!disruptive && !flaky && !dra`. The DRA tests need a DRA driver that kind does not have.
+- **Test scope**: defaults to `!disruptive && !flaky && !dra && !dra-pd`. The DRA tests (labels `dra` and `dra-pd`) need a DRA driver that kind does not have.
 - **Cluster name**: `KIND_CLUSTER_NAME`, default `kind`.
 - **JobSet and LWS**: `INSTALL_JOBSET_LWS=auto` (the default) installs the released JobSet and LeaderWorkerSet operators from the Red Hat operator index when it finds a registry.redhat.io pull secret. It looks in `~/.config/containers/auth.json`, `$XDG_RUNTIME_DIR/containers/auth.json` and `~/.docker/config.json`, or uses `PULL_SECRET=<file>`. Without these operators, the JobSet and LWS e2e specs fail and the Kueue CR reports Degraded. If the user has no pull secret configured, tell them to download one from console.redhat.com and point `PULL_SECRET` at it. Never print the file's contents.
 
@@ -37,7 +37,7 @@ Install the operator on kind with `hack/kind-olm-deploy.sh` (wrapped by `make de
    ```sh
    make ginkgo
    KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" bin/ginkgo --keep-going --timeout=120m \
-     --label-filter='!disruptive && !flaky && !dra' \
+     --label-filter='!disruptive && !flaky && !dra && !dra-pd' \
      --output-dir=<scratchpad>/reports --junit-report=e2e-junit.xml \
      --no-color -v ./test/e2e/... > <scratchpad>/e2e.log 2>&1
    ```

@@ -129,7 +129,7 @@ upstream OLM, without an OpenShift cluster. `hack/kind-olm-deploy.sh` does the s
 make deploy-kind
 make ginkgo
 KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" bin/ginkgo --keep-going --timeout=120m \
-  --label-filter='!disruptive && !flaky && !dra' -v ./test/e2e/...
+  --label-filter='!disruptive && !flaky && !dra && !dra-pd' -v ./test/e2e/...
 make undeploy-kind
 ```
 
@@ -175,7 +175,7 @@ Known differences from OpenShift:
   were skipped because no pull secret was found.
 - The operator logs that `infrastructures.config.openshift.io` is missing and falls back to HA
   leader-election settings.
-- DRA tests (`dra` label) need a DRA driver, which kind does not have by default.
+- DRA tests (`dra` and `dra-pd` labels) need a DRA driver, which kind does not have by default.
 
 
 ### Enable Webhooks on Opt-In Namespaces

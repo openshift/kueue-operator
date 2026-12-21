@@ -46,10 +46,11 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 KIND_CLUSTER_NAME=${KIND_CLUSTER_NAME:-kind}
 OPERATOR_SDK=${OPERATOR_SDK:-${REPO_ROOT}/bin/operator-sdk}
-# Resolve to an absolute path before any caller changes directories, so relative paths
-# such as ./bin/operator-sdk stay valid inside temporary work directories.
-if [[ "${OPERATOR_SDK}" == */* ]]; then
-  OPERATOR_SDK=$(realpath -m -- "${OPERATOR_SDK}")
+# Make relative paths such as ./bin/operator-sdk absolute before any caller changes
+# directories, so they stay valid inside temporary work directories. (Not `realpath -m`:
+# BSD realpath on macOS has no -m, and the file may not exist yet.)
+if [[ "${OPERATOR_SDK}" == */* && "${OPERATOR_SDK}" != /* ]]; then
+  OPERATOR_SDK="${PWD}/${OPERATOR_SDK#./}"
 fi
 CERT_MANAGER_VERSION=${CERT_MANAGER_VERSION:-v1.17.0}
 NAMESPACE=${NAMESPACE:-openshift-kueue-operator}
@@ -73,6 +74,23 @@ DEPS=(
 )
 
 log() { echo "==> $*"; }
+
+# Retry a command every <interval> seconds until it succeeds or <seconds> pass.
+# Used instead of GNU `timeout`, which stock macOS does not ship.
+wait_for() {
+  local limit=$1 interval=$2 deadline
+  shift 2
+  deadline=$((SECONDS + limit))
+  until "$@"; do
+    if (( SECONDS >= deadline )); then
+      echo "timed out after ${limit}s waiting for: $*" >&2
+      return 1
+    fi
+    sleep "${interval}"
+  done
+}
+
+deploy_exists() { kc -n "$1" get deploy "$2" >/dev/null 2>&1; }
 
 KCTX="kind-${KIND_CLUSTER_NAME}"
 kc() { kubectl --context "${KCTX}" "$@"; }
@@ -177,7 +195,15 @@ spec:
   grpcPodConfig:
     securityContextConfig: restricted
 EOF
-  timeout 600s bash -c "until [ \"\$(kubectl --context ${KCTX} -n ${OLM_NAMESPACE} get catalogsource ${RH_CATALOG_NAME} -o jsonpath='{.status.connectionState.lastObservedState}')\" = READY ]; do sleep 10; done"
+  wait_for 600 10 catalog_ready
+}
+
+catalog_ready() {
+  [[ "$(kc -n "${OLM_NAMESPACE}" get catalogsource "${RH_CATALOG_NAME}" -o jsonpath='{.status.connectionState.lastObservedState}' 2>/dev/null)" == READY ]]
+}
+
+csv_installed() {
+  [[ -n "$(kc -n "$1" get subscriptions.operators.coreos.com -o jsonpath='{.items[0].status.installedCSV}' 2>/dev/null)" ]]
 }
 
 install_jobset_lws() {
@@ -222,7 +248,7 @@ install_jobset_lws() {
   for dep in "${DEPS[@]}"; do
     IFS='|' read -r ns sa op_deploy operand_deploy op_manifest operand_manifest <<<"${dep}"
     log "Waiting for the CSV in ${ns}"
-    timeout 600s bash -c "until [ -n \"\$(kubectl --context ${KCTX} -n ${ns} get subscriptions.operators.coreos.com -o jsonpath='{.items[0].status.installedCSV}')\" ]; do sleep 5; done"
+    wait_for 600 5 csv_installed "${ns}"
     csv=$(kc -n "${ns}" get subscriptions.operators.coreos.com -o jsonpath='{.items[0].status.installedCSV}')
     kc -n "${ns}" wait --for=jsonpath='{.status.phase}'=Succeeded "csv/${csv}" --timeout=600s
     kc apply -f "${REPO_ROOT}/${operand_manifest}" >/dev/null
@@ -231,11 +257,11 @@ install_jobset_lws() {
   for dep in "${DEPS[@]}"; do
     IFS='|' read -r ns sa op_deploy operand_deploy op_manifest operand_manifest <<<"${dep}"
     log "Waiting for ${operand_deploy}"
-    if ! timeout 300s bash -c "until kubectl --context ${KCTX} -n ${ns} get deploy ${operand_deploy} >/dev/null 2>&1; do sleep 5; done"; then
+    if ! wait_for 300 5 deploy_exists "${ns}" "${operand_deploy}"; then
       # An operator that started before an API it needs existed keeps failing; restart it once.
       log "${operand_deploy} not created yet; restarting ${op_deploy}"
       kc -n "${ns}" rollout restart "deploy/${op_deploy}"
-      timeout 300s bash -c "until kubectl --context ${KCTX} -n ${ns} get deploy ${operand_deploy} >/dev/null 2>&1; do sleep 5; done"
+      wait_for 300 5 deploy_exists "${ns}" "${operand_deploy}"
     fi
     kc -n "${ns}" rollout status "deploy/${operand_deploy}" --timeout=300s
   done
@@ -300,7 +326,7 @@ apply_kueue_cr() {
   log "Applying Kueue CR ${KUEUE_CR}"
   kc apply -f "${KUEUE_CR}"
   log "Waiting for kueue-controller-manager"
-  timeout 300s bash -c "until kubectl --context ${KCTX} -n ${NAMESPACE} get deploy kueue-controller-manager >/dev/null 2>&1; do sleep 5; done"
+  wait_for 300 5 deploy_exists "${NAMESPACE}" kueue-controller-manager
   kc -n "${NAMESPACE}" rollout status deploy/kueue-controller-manager --timeout=300s
   kc wait kueue/cluster --for=jsonpath='{.status.conditions[?(@.type=="Available")].status}'=True --timeout=300s \
     || log "Kueue CR did not report Available=True"
@@ -334,7 +360,8 @@ cleanup() {
     done
   done
   if [[ -n "${crd_names}" ]]; then
-    xargs -r kubectl --context "${KCTX}" delete --timeout=300s <<<"${crd_names}"
+    # shellcheck disable=SC2086 # one CRD name per word
+    kc delete --timeout=300s ${crd_names}
   fi
 }
 
@@ -347,7 +374,7 @@ case "${1:-deploy}" in
     install_jobset_lws
     install_bundle
     apply_kueue_cr
-    log "Done. Run e2e tests with: KUBECONFIG=\"\${KUBECONFIG:-\$HOME/.kube/config}\" bin/ginkgo --keep-going --timeout=120m --label-filter='!disruptive && !flaky && !dra' -v ./test/e2e/..."
+    log "Done. Run e2e tests with: KUBECONFIG=\"\${KUBECONFIG:-\$HOME/.kube/config}\" bin/ginkgo --keep-going --timeout=120m --label-filter='!disruptive && !flaky && !dra && !dra-pd' -v ./test/e2e/..."
     ;;
   cleanup)
     cleanup
