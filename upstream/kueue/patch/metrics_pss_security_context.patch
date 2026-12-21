@@ -1,0 +1,87 @@
+diff --git a/test/e2e/certmanager/metrics_test.go b/test/e2e/certmanager/metrics_test.go
+index 594f8571c..599097037 100644
+--- a/test/e2e/certmanager/metrics_test.go
++++ b/test/e2e/certmanager/metrics_test.go
+@@ -26,6 +26,7 @@ import (
+ 	corev1 "k8s.io/api/core/v1"
+ 	rbacv1 "k8s.io/api/rbac/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/utils/ptr"
+ 	"sigs.k8s.io/controller-runtime/pkg/client"
+ 
+ 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
+@@ -103,6 +104,16 @@ var _ = ginkgo.Describe("Metrics", ginkgo.Ordered, func() {
+ 				ReadOnly:  true,
+ 			},
+ 		}
++		curlPod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{
++			AllowPrivilegeEscalation: ptr.To(false),
++			Capabilities: &corev1.Capabilities{
++				Drop: []corev1.Capability{"ALL"},
++			},
++			RunAsNonRoot: ptr.To(true),
++			SeccompProfile: &corev1.SeccompProfile{
++				Type: corev1.SeccompProfileTypeRuntimeDefault,
++			},
++		}
+ 		behavioral.MustCreate(ctx, k8sClient, curlPod)
+ 
+ 		ginkgo.By("Waiting for kueue-metrics-server-cert secret", func() {
+diff --git a/test/e2e/sequential/baseline/metrics_test.go b/test/e2e/sequential/baseline/metrics_test.go
+index 0997c3f52..a26c4a60a 100644
+--- a/test/e2e/sequential/baseline/metrics_test.go
++++ b/test/e2e/sequential/baseline/metrics_test.go
+@@ -22,6 +22,7 @@ import (
+ 	corev1 "k8s.io/api/core/v1"
+ 	rbacv1 "k8s.io/api/rbac/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/utils/ptr"
+ 
+ 	configapi "sigs.k8s.io/kueue/apis/config/v1beta2"
+ 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
+@@ -83,6 +84,16 @@ var _ = ginkgo.Describe("LocalQueue metrics", ginkgo.Label("feature:localqueueme
+ 			Image(e2e.GetAgnHostImage(), e2e.BehaviorWaitForDeletion).
+ 			TerminationGracePeriod(1).
+ 			Obj()
++		curlPod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{
++			AllowPrivilegeEscalation: ptr.To(false),
++			Capabilities: &corev1.Capabilities{
++				Drop: []corev1.Capability{"ALL"},
++			},
++			RunAsNonRoot: ptr.To(true),
++			SeccompProfile: &corev1.SeccompProfile{
++				Type: corev1.SeccompProfileTypeRuntimeDefault,
++			},
++		}
+ 		behavioral.MustCreate(ctx, k8sClient, curlPod)
+ 
+ 		ginkgo.By("Waiting for the curl-metrics pod to run.", func() {
+diff --git a/test/e2e/singlecluster/baseline/metrics_test.go b/test/e2e/singlecluster/baseline/metrics_test.go
+index 1a2d9a651..2cc9c2cd7 100644
+--- a/test/e2e/singlecluster/baseline/metrics_test.go
++++ b/test/e2e/singlecluster/baseline/metrics_test.go
+@@ -24,6 +24,7 @@ import (
+ 	rbacv1 "k8s.io/api/rbac/v1"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/types"
++	"k8s.io/utils/ptr"
+ 
+ 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
+ 	"sigs.k8s.io/kueue/pkg/controller/jobs/job"
+@@ -79,6 +80,16 @@ var _ = ginkgo.Describe("Metrics", ginkgo.Label("area:singlecluster", "feature:m
+ 			Image(e2e.GetAgnHostImage(), e2e.BehaviorWaitForDeletion).
+ 			TerminationGracePeriod(1).
+ 			Obj()
++		curlPod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{
++			AllowPrivilegeEscalation: ptr.To(false),
++			Capabilities: &corev1.Capabilities{
++				Drop: []corev1.Capability{"ALL"},
++			},
++			RunAsNonRoot: ptr.To(true),
++			SeccompProfile: &corev1.SeccompProfile{
++				Type: corev1.SeccompProfileTypeRuntimeDefault,
++			},
++		}
+ 		behavioral.MustCreate(ctx, k8sClient, curlPod)
+ 
+ 		ginkgo.By("Waiting for the curl-metrics pod to run.", func() {
