@@ -1,0 +1,27 @@
+# OLMv1 install of the Leader Worker Set operator. spec.namespace must already exist, so the
+# Namespace is created here. The operator supports only OwnNamespace mode (no
+# AllNamespaces), so the watch namespace is set to the install namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-lws-operator
+---
+apiVersion: olm.operatorframework.io/v1
+kind: ClusterExtension
+metadata:
+  name: leader-worker-set
+spec:
+  namespace: openshift-lws-operator
+  config:
+    configType: Inline
+    inline:
+      watchNamespace: openshift-lws-operator
+  source:
+    sourceType: Catalog
+    catalog:
+      packageName: leader-worker-set
+      channels:
+        - stable-v1.1
+      selector:
+        matchLabels:
+          olm.operatorframework.io/metadata.name: openshift-redhat-operators

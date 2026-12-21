@@ -298,6 +298,35 @@ install-lws-operator:
 	@timeout 300s bash -c 'until oc get deployment lws-controller-manager -n openshift-lws-operator -o jsonpath="{.status.conditions[?(@.type==\"Available\")].status}" | grep -q "True"; do sleep 10; echo "Still waiting..."; done'
 	@echo "Leader Worker Set Operand installed"
 
+# OLMv1 (ClusterExtension) variants of the targets above.
+.PHONY: install-jobset-operator-olmv1
+install-jobset-operator-olmv1:
+	@echo "Installing Jobset Operator via OLMv1"
+	oc apply -f hack/manifests/jobset-operator-olmv1.yaml
+	@echo "Waiting for Jobset ClusterExtension to be installed"
+	oc wait clusterextension job-set --for=condition=Installed --timeout=300s
+	@timeout 300s bash -c 'until oc get deployment jobset-operator -n openshift-jobset-operator -o jsonpath="{.status.conditions[?(@.type==\"Available\")].status}" 2>/dev/null | grep -q "True"; do sleep 10; echo "Still waiting..."; done'
+	@echo "Jobset Operator installed"
+	@echo "Creating Jobset Instance"
+	oc create -f hack/manifests/jobset-operand.yaml
+	@echo "Waiting for Jobset Operand to be installed"
+	@timeout 300s bash -c 'until oc get deployment jobset-controller-manager -n openshift-jobset-operator -o jsonpath="{.status.conditions[?(@.type==\"Available\")].status}" 2>/dev/null | grep -q "True"; do sleep 10; echo "Still waiting..."; done'
+	@echo "Jobset Operand installed"
+
+.PHONY: install-lws-operator-olmv1
+install-lws-operator-olmv1:
+	@echo "Installing Leader Worker Set Operator via OLMv1"
+	oc apply -f hack/manifests/lws-operator-olmv1.yaml
+	@echo "Waiting for Leader Worker Set ClusterExtension to be installed"
+	oc wait clusterextension leader-worker-set --for=condition=Installed --timeout=300s
+	@timeout 300s bash -c 'until oc get deployment openshift-lws-operator -n openshift-lws-operator -o jsonpath="{.status.conditions[?(@.type==\"Available\")].status}" 2>/dev/null | grep -q "True"; do sleep 10; echo "Still waiting..."; done'
+	@echo "Leader Worker Set Operator installed"
+	@echo "Creating Leader Worker Set Instance"
+	oc create -f hack/manifests/lws-operand.yaml
+	@echo "Waiting for Leader Worker Set Operand to be installed"
+	@timeout 300s bash -c 'until oc get deployment lws-controller-manager -n openshift-lws-operator -o jsonpath="{.status.conditions[?(@.type==\"Available\")].status}" 2>/dev/null | grep -q "True"; do sleep 10; echo "Still waiting..."; done'
+	@echo "Leader Worker Set Operand installed"
+
 .PHONY: build-must
 build-must:
 	$(CONTAINER_TOOL) build -f must-gather/Dockerfile -t $(MUST_GATHER_IMAGE) .
