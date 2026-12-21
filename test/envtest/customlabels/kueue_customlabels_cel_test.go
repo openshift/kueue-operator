@@ -332,7 +332,7 @@ var _ = Describe("CustomLabelsCEL", func() {
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
 			"want invalid for no custom labels specified: %v", err)
 		Expect(err.Error()).To(
-			ContainSubstring("spec.config.controllerManager.metrics in body should have at least 1 properties"),
+			ContainSubstring("Too few: 0: must have at least 1 item"),
 		)
 	})
 })

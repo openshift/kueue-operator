@@ -103,7 +103,7 @@ var _ = Describe("GangSchedulingCEL", func() {
 			"want error for RequeuingStrategy without at least one field set: %v", err)
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
 			"want invalid for RequeuingStrategy without at least one field set: %v", err)
-		Expect(err.Error()).To(ContainSubstring("should have at least 1 properties"))
+		Expect(err.Error()).To(ContainSubstring("Too few: 0: must have at least 1 item"))
 	})
 	It("should not set backoffBaseSeconds greater than backoffMaxSeconds", func(ctx context.Context) {
 		By("setting backoffBaseSeconds greater than backoffMaxSeconds")

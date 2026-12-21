@@ -11,7 +11,7 @@ index e4a348db5..f4a4dec28 100644
  		behavioral.MustCreate(ctx, k8sClient, ns)
  
 diff --git a/test/e2e/certmanager/metrics_test.go b/test/e2e/certmanager/metrics_test.go
-index 6f479dd31..c85cc894c 100644
+index 2e16f6a5f..673f88d9a 100644
 --- a/test/e2e/certmanager/metrics_test.go
 +++ b/test/e2e/certmanager/metrics_test.go
 @@ -39,7 +39,7 @@ const (
@@ -77,29 +77,3 @@ index d6f591f74..3e612b22f 100644
  	if ginkgo.Label("feature:appwrapper").MatchesLabelFilter(labelFilter) {
  		e2e.WaitForAppWrapperAvailability(ctx, k8sClient)
  	}
-diff --git a/test/e2e/dra/whole-device/dra_test.go b/test/e2e/dra/whole-device/dra_test.go
---- a/test/e2e/dra/whole-device/dra_test.go
-+++ b/test/e2e/dra/whole-device/dra_test.go
-@@ -715,8 +715,11 @@
- 			// The preferred alternative selects gpu-7 and the fallback DeviceClass selects
- 			// gpu-6, so a node has one device of each. The allocator takes free devices in
- 			// index order, so the highest indexes are the least likely to be in use.
-+			// Exclude partitions, which inherit the index of their parent GPU.
- 			fallbackDeviceClass = testingdra.MakeDeviceClass(fallbackDeviceClassName).
--				CELSelector("device.driver == '" + e2e.DRAExampleDriverName + "' && device.attributes['" + e2e.DRAExampleDriverName + "'].index == 6").
-+				CELSelector("device.driver == '" + e2e.DRAExampleDriverName + "' && " +
-+					"device.attributes['" + e2e.DRAExampleDriverName + "'].index == 6 && " +
-+					"!('partition' in device.attributes['" + e2e.DRAExampleDriverName + "'])").
- 				Obj()
- 			behavioral.MustCreate(ctx, k8sClient, fallbackDeviceClass)
- 
-@@ -765,7 +768,8 @@
- 			rct := utiltesting.MakeResourceClaimTemplate("preferred-or-fallback", ns.Name).
- 				DeviceRequests(testingdra.MakeFirstAvailableRequest("gpu",
- 					testingdra.MakeDeviceSubRequest("preferred", e2e.DRAExampleDriverName, 1).
--						CELSelector("device.attributes['"+e2e.DRAExampleDriverName+"'].index == 7").
-+						CELSelector("device.attributes['"+e2e.DRAExampleDriverName+"'].index == 7 && "+
-+							"!('partition' in device.attributes['"+e2e.DRAExampleDriverName+"'])").
- 						Obj(),
- 					testingdra.MakeDeviceSubRequest("fallback", fallbackDeviceClassName, 1).Obj(),
- 				).Obj()).
