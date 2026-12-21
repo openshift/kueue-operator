@@ -331,8 +331,11 @@ var _ = Describe("CustomLabelsCEL", func() {
 			"want error for no custom labels specified: %v", err)
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(),
 			"want invalid for no custom labels specified: %v", err)
-		Expect(err.Error()).To(
+		// The apiserver reworded the MinProperties error in v1.38 (kubernetes/kubernetes#141641);
+		// accept both forms so the suite works with old and new envtest binaries.
+		Expect(err.Error()).To(Or(
 			ContainSubstring("spec.config.controllerManager.metrics in body should have at least 1 properties"),
-		)
+			ContainSubstring("spec.config.controllerManager.metrics: Too few: 0: must have at least 1 item"),
+		))
 	})
 })
