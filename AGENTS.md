@@ -27,6 +27,8 @@ make test-e2e-disruptive      # Disruptive e2e tests only
 make e2e-ci-test              # CI: excludes disruptive & flaky
 make e2e-ci-test-dra          # CI: DRA tests only (label: dra)
 make e2e-upstream-test        # Upstream Kueue e2e suite on the current OpenShift cluster
+make deploy-kind              # Install operator on kind via upstream OLM + cert-manager (hack/kind-olm-deploy.sh)
+make undeploy-kind            # Remove operator, its namespace and kueue.x-k8s.io CRDs from kind
 ```
 
 Operator e2e tests use Ginkgo v2 + Gomega with label-based filtering (`Label("operator")`, `Label("disruptive")`, `Label("dra")`, `Label("flaky")`). `make e2e-upstream-test` runs the upstream suite from the `upstream/kueue` submodule.

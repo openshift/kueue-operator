@@ -160,6 +160,73 @@ spec:
 1. Set KUEUE_IMAGE to point to your kueue image you want to test
 1. make deploy-cert-manager test-e2e
 
+### E2E Test on kind (upstream OLM)
+
+You can install the operator on a local [kind](https://kind.sigs.k8s.io/) cluster through
+upstream OLM, without an OpenShift cluster. `hack/kind-olm-deploy.sh` does the setup:
+
+1. Creates the kind cluster if it does not exist (`KIND_CLUSTER_NAME`, default `kind`).
+1. Downloads `operator-sdk` into `bin/` and installs upstream OLM with `operator-sdk olm install`.
+1. Installs upstream cert-manager (`CERT_MANAGER_VERSION`, default `v1.17.0`).
+1. If it finds a registry.redhat.io pull secret, installs the released JobSet and LeaderWorkerSet
+   operators and their operands (see below).
+1. Installs the operator bundle with `operator-sdk run bundle` into `openshift-kueue-operator`
+   (AllNamespaces install mode).
+1. Applies the Kueue CR from `test/e2e/bindata/assets/08_kueue_default.yaml` and waits for
+   `kueue-controller-manager`.
+
+```sh
+make deploy-kind
+make ginkgo
+KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" bin/ginkgo --keep-going --timeout=120m \
+  --label-filter='!disruptive && !flaky && !dra && !dra-pd' -v ./test/e2e/...
+make undeploy-kind
+```
+
+If you don't set `BUNDLE_IMAGE`, the script uses the newest
+`quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-bundle-dev-main:<commit-sha>` image built
+from a commit in your local git history. This needs `skopeo`. To test your own build, set
+`BUNDLE_IMAGE=<your-bundle-image>`. Set `KUEUE_CR=none` to skip creating the Kueue CR.
+
+#### JobSet and LeaderWorkerSet
+
+The default Kueue CR enables the JobSet and LeaderWorkerSet integrations, so the Kueue operator needs
+the OpenShift JobSet and LWS operators. The script installs the released versions from the Red Hat
+operator index (`RH_OPERATOR_INDEX`, default `registry.redhat.io/redhat/redhat-operator-index:v4.22`),
+using the Subscriptions in `hack/manifests/`. This needs registry.redhat.io credentials:
+
+1. Download your pull secret from [console.redhat.com](https://console.redhat.com/openshift/install/pull-secret).
+1. Either set `PULL_SECRET=<path-to-pull-secret>`, or put the `registry.redhat.io` entry in
+   `~/.config/containers/auth.json` (for example with `podman login registry.redhat.io`).
+
+`INSTALL_JOBSET_LWS` controls this step: `auto` (default) installs when it finds a pull secret,
+`true` fails without one, and `false` skips it. Only the `registry.redhat.io` entry is merged into
+the kind nodes' `/var/lib/kubelet/config.json`; existing entries for other registries are preserved.
+
+kind needs a few things that OpenShift provides, which the script adds:
+
+- the ServiceMonitor CRD from prometheus-operator (the operators create a ServiceMonitor)
+- a `kube-system` RoleBinding for each operator's service account, so it can read the
+  `extension-apiserver-authentication` ConfigMap
+
+To remove JobSet and LWS, run `hack/kind-olm-deploy.sh cleanup-deps`.
+
+#### Cleanup
+
+`make undeploy-kind` removes the operator, the `openshift-kueue-operator` namespace and the
+`kueue.x-k8s.io` CRDs. It keeps the cluster, OLM, cert-manager, JobSet and LWS. To remove
+everything, run `kind delete cluster --name "${KIND_CLUSTER_NAME:-kind}"`, using the same
+`KIND_CLUSTER_NAME` you deployed with.
+
+Known differences from OpenShift:
+
+- `KUBECONFIG` must be set explicitly for the e2e suite. It does not fall back to `~/.kube/config`.
+- The `Kueue` CR reports `Degraded=True` (`MissingDependencies`) when the JobSet and LWS operators
+  were skipped because no pull secret was found.
+- The operator logs that `infrastructures.config.openshift.io` is missing and falls back to HA
+  leader-election settings.
+- DRA tests (`dra` and `dra-pd` labels) need a DRA driver, which kind does not have by default.
+
 
 ### Enable Webhooks on Opt-In Namespaces
 

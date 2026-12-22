@@ -110,6 +110,16 @@ deploy-cert-manager:
 deploy-upstream-cert-manager:
 	kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
 
+# Deploy the operator on kind via upstream OLM. See hack/kind-olm-deploy.sh for
+# variables (KIND_CLUSTER_NAME, BUNDLE_IMAGE, KUEUE_CR, ...).
+.PHONY: deploy-kind
+deploy-kind: operator-sdk
+	OPERATOR_SDK=$(OPERATOR_SDK) hack/kind-olm-deploy.sh deploy
+
+.PHONY: undeploy-kind
+undeploy-kind: operator-sdk
+	OPERATOR_SDK=$(OPERATOR_SDK) hack/kind-olm-deploy.sh cleanup
+
 # Below targets require you to login to your registry
 .PHONY: operator-build
 operator-build:
