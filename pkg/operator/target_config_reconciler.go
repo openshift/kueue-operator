@@ -2203,6 +2203,16 @@ func (c *TargetConfigReconciler) manageCertificateCR(ctx context.Context, kueue 
 					"name": "selfsigned",
 				},
 				"secretName": secretName,
+				// Without an explicit key, cert-manager generates RSA-2048, and
+				// ECDSA without a size is P-256 before cert-manager v1.22. Pin
+				// P-384 (CNSA 1.0, NSA advisory PP-26-4956). rotationPolicy
+				// Always makes cert-manager re-key existing secrets on the next
+				// issuance; before v1.18 the default (Never) keeps the old key.
+				"privateKey": map[string]interface{}{
+					"algorithm":      "ECDSA",
+					"size":           int64(384),
+					"rotationPolicy": "Always",
+				},
 			},
 		},
 	}
