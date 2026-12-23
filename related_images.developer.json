@@ -9,7 +9,7 @@
   },
   {
     "name": "operand",
-    "image": "quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-operand-1-5@sha256:5c752cb28b23bb0149c945e56ccb10e3d33e1d91017c1fc01b89058373d824cf"
+    "image": "quay.io/redhat-user-workloads/kueue-operator-tenant/kueue-operand-1-5@sha256:fdc555d142a46dd8023da72b4bf3fa565203319f04511a63585035fb34fe97e6"
   },
   {
     "name": "operand-0-12",
