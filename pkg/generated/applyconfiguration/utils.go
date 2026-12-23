@@ -39,6 +39,12 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &kueueoperatorv1.ByWorkloadApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("CELDeviceSelector"):
 		return &kueueoperatorv1.CELDeviceSelectorApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ClusterProfile"):
+		return &kueueoperatorv1.ClusterProfileApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ClusterProfileAccessProvider"):
+		return &kueueoperatorv1.ClusterProfileAccessProviderApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ClusterProfileExecConfig"):
+		return &kueueoperatorv1.ClusterProfileExecConfigApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ControllerManager"):
 		return &kueueoperatorv1.ControllerManagerApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ControllerMetrics"):
