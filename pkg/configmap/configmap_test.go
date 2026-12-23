@@ -18,12 +18,15 @@ package configmap
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	configapi "sigs.k8s.io/kueue/apis/config/v1beta2"
+	"sigs.k8s.io/yaml"
 
 	kueue "github.com/openshift/kueue-operator/pkg/apis/kueueoperator/v1"
 )
@@ -213,6 +216,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -334,6 +338,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -401,6 +406,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -466,6 +472,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -533,6 +540,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -601,6 +609,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -669,6 +678,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -740,6 +750,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -809,6 +820,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: true
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -869,6 +881,7 @@ controller:
     Workload.kueue.x-k8s.io: 5
 featureGates:
   PriorityBoost: true
+  WorkloadLevelWaitForPodsReady: false
 health:
   healthProbeBindAddress: :8081
 integrations:
@@ -2437,6 +2450,101 @@ webhook:
 			}
 			if diff := cmp.Diff(got.Data[controllerManagerConfigYaml], tc.wantCfgMap.Data[controllerManagerConfigYaml]); len(diff) != 0 {
 				t.Errorf("Unexpected buckets (-want,+got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestBuildConfigMapWorkloadLevelWaitForPodsReady(t *testing.T) {
+	testCases := []struct {
+		name                 string
+		configuration        kueue.KueueConfiguration
+		wantFeatureGate      *bool
+		wantWaitForPodsReady bool
+		wantMaxTimeout       *metav1.Duration
+	}{
+		{
+			name: "omitted gangScheduling follows the upstream feature gate default",
+		},
+		{
+			name: "empty policy follows the upstream feature gate default",
+			configuration: kueue.KueueConfiguration{
+				GangScheduling: kueue.GangScheduling{Policy: ""},
+			},
+		},
+		{
+			name: "ByWorkload enables the feature gate without a max timeout",
+			configuration: kueue.KueueConfiguration{
+				GangScheduling: kueue.GangScheduling{
+					Policy: kueue.GangSchedulingPolicyByWorkload,
+					ByWorkload: &kueue.ByWorkload{
+						Admission: kueue.GangSchedulingWorkloadAdmissionParallel,
+					},
+				},
+			},
+			wantFeatureGate:      ptr.To(true),
+			wantWaitForPodsReady: true,
+		},
+		{
+			name: "ByWorkload with max timeout on workload",
+			configuration: kueue.KueueConfiguration{
+				GangScheduling: kueue.GangScheduling{
+					Policy: kueue.GangSchedulingPolicyByWorkload,
+					ByWorkload: &kueue.ByWorkload{
+						Admission:                   kueue.GangSchedulingWorkloadAdmissionParallel,
+						MaxTimeoutOnWorkloadSeconds: 3600,
+					},
+				},
+			},
+			wantFeatureGate:      ptr.To(true),
+			wantWaitForPodsReady: true,
+			wantMaxTimeout:       &metav1.Duration{Duration: time.Hour},
+		},
+		{
+			name: "ByWorkloadDefaults without max timeout on workload",
+			configuration: kueue.KueueConfiguration{
+				GangScheduling: kueue.GangScheduling{Policy: kueue.GangSchedulingPolicyByWorkloadDefaults},
+			},
+		},
+		{
+			name: "None without workload-level wait-for-pods-ready",
+			configuration: kueue.KueueConfiguration{
+				GangScheduling: kueue.GangScheduling{Policy: kueue.GangSchedulingPolicyNone},
+			},
+			wantFeatureGate:      ptr.To(false),
+			wantWaitForPodsReady: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			operatorCfg := tc.configuration
+			operatorCfg.Integrations.Frameworks = []kueue.KueueIntegration{kueue.KueueIntegrationBatchJob}
+			cfgMap, err := BuildConfigMap("test", operatorCfg, nil, false, false, nil)
+			if err != nil {
+				t.Fatalf("BuildConfigMap() error: %v", err)
+			}
+
+			var cfg configapi.Configuration
+			if err := yaml.Unmarshal([]byte(cfgMap.Data[controllerManagerConfigYaml]), &cfg); err != nil {
+				t.Fatalf("unmarshal controller config: %v", err)
+			}
+			var gotFeatureGate *bool
+			if value, present := cfg.FeatureGates["WorkloadLevelWaitForPodsReady"]; present {
+				gotFeatureGate = ptr.To(value)
+			}
+			if diff := cmp.Diff(tc.wantFeatureGate, gotFeatureGate); diff != "" {
+				t.Errorf("WorkloadLevelWaitForPodsReady mismatch (-want +got):\n%s", diff)
+			}
+			if got := cfg.WaitForPodsReady != nil; got != tc.wantWaitForPodsReady {
+				t.Fatalf("waitForPodsReady present: got %t, want %t", got, tc.wantWaitForPodsReady)
+			}
+			var gotMaxTimeout *metav1.Duration
+			if cfg.WaitForPodsReady != nil {
+				gotMaxTimeout = cfg.WaitForPodsReady.MaxTimeoutOnWorkload
+			}
+			if diff := cmp.Diff(tc.wantMaxTimeout, gotMaxTimeout); diff != "" {
+				t.Errorf("maxTimeoutOnWorkload mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

@@ -32,6 +32,7 @@ type GangSchedulingApplyConfiguration struct {
 	// When set to ByWorkload, this means each workload is processed and considered
 	// for admission as a single unit.
 	// Where workloads do not become ready over time, the entire workload may then be evicted and retried at a later time.
+	// Only the ByWorkload allows Kueue-managed resources to override cluster wait-for-pods-ready timeouts using the `kueue.x-k8s.io/wait-for-pods-ready` annotation.
 	// When set to ByWorkloadDefaults, this means each workload is processed and considered
 	// for admission as a single unit, with the default values of the byWorkload field.
 	// None means gang scheduling sets a really high admission timeout and does not block admission, which effectively disables gang scheduling.
