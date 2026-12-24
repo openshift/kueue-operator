@@ -8,12 +8,12 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
-	github.com/openshift/api v0.0.0-20261007152721-ef6066a4b80e
+	github.com/openshift/api v0.0.0-20261105102512-cc714f6ab5e7
 	github.com/openshift/build-machinery-go v0.0.0-20260902143904-520f675c892b
-	github.com/openshift/client-go v0.0.0-20261006222332-348fc1ca8bb1
+	github.com/openshift/client-go v0.0.0-20261027103500-48133ed95dad
 	github.com/openshift/jobset-operator v0.0.0-20261006055746-9ce6c2ee4974
-	github.com/openshift/library-go v0.0.0-20261007171047-6b65bdf70bbb
-	github.com/openshift/lws-operator v0.0.0-20261006051158-5e5842f9851c
+	github.com/openshift/library-go v0.0.0-20261104211517-aac77769db66
+	github.com/openshift/lws-operator v0.0.0-20261208071607-b4375e6a7c97
 	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.92.1
 	github.com/prometheus/client_model v0.6.3
 	github.com/prometheus/common v0.74.0
@@ -31,7 +31,7 @@ require (
 	sigs.k8s.io/controller-tools v0.20.1
 	sigs.k8s.io/jobset v0.13.1
 	sigs.k8s.io/kueue v0.21.0
-	sigs.k8s.io/lws v1.0.0
+	sigs.k8s.io/lws v1.1.0
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2
 	sigs.k8s.io/yaml v1.6.0
 )
