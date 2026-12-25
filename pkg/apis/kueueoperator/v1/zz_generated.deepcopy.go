@@ -123,7 +123,9 @@ func (in *ControllerMetrics) DeepCopyInto(out *ControllerMetrics) {
 	if in.CustomLabels != nil {
 		in, out := &in.CustomLabels, &out.CustomLabels
 		*out = make([]ControllerMetricsCustomLabel, len(*in))
-		copy(*out, *in)
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
 	}
 	return
 }
@@ -142,6 +144,11 @@ func (in *ControllerMetrics) DeepCopy() *ControllerMetrics {
 func (in *ControllerMetricsCustomLabel) DeepCopyInto(out *ControllerMetricsCustomLabel) {
 	*out = *in
 	out.SourceKey = in.SourceKey
+	if in.TrackedValues != nil {
+		in, out := &in.TrackedValues, &out.TrackedValues
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	return
 }
 
