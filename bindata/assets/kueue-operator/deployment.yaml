@@ -68,8 +68,6 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
         volumeMounts:
-        - mountPath: /visibility
-          name: visibility
         - mountPath: /visibility-certs
           name: visibility-certs
           readOnly: true
@@ -86,8 +84,6 @@ spec:
       serviceAccountName: kueue-controller-manager
       terminationGracePeriodSeconds: 10
       volumes:
-      - emptyDir: {}
-        name: visibility
       - name: visibility-certs
         secret:
           defaultMode: 420
