@@ -1040,6 +1040,104 @@ var _ = Describe("Kueue Operator", Label("operator"), Ordered, ContinueOnFailure
 
 			applyKueueConfig(ctx, initialKueueInstance.Spec.Config, kubeClient)
 		})
+
+		It("should not manage a LeaderWorkerSet in a namespace that is not managed", func(ctx context.Context) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "lws-e2e-unmanaged-"}}
+			cleanupNs, err := testutils.CreateNamespace(kubeClient, ns)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(cleanupNs)
+
+			lws := testutils.NewTestResourceBuilder(ns.Name, "test-lq").NewLeaderWorkerSet(testutils.LeaderWorkerSetOptions{
+				QueueName: "test-lq",
+			})
+			Expect(genericClient.Create(ctx, lws)).To(Succeed())
+			DeferCleanup(testutils.CleanUpObject, ctx, genericClient, lws)
+
+			By("verifying no workload is created for LeaderWorkerSet in unmanaged namespace")
+			expectNoWorkloadForJob(ctx, kueueClient, ns.Name, lws.GetUID(),
+				"No workload should be created for a LeaderWorkerSet in an unmanaged namespace",
+				testutils.ConsistentlyLongTimeout, testutils.ConsistentlyLongPoll)
+
+			By("verifying LeaderWorkerSet pods are running in unmanaged namespace")
+			Eventually(func() error {
+				pods, err := kubeClient.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{
+					LabelSelector: fmt.Sprintf("leaderworkerset.sigs.k8s.io/name=%s", lws.Name),
+				})
+				if err != nil {
+					return err
+				}
+				if len(pods.Items) == 0 {
+					return fmt.Errorf("no pods found for LeaderWorkerSet")
+				}
+				for _, pod := range pods.Items {
+					if pod.Status.Phase != corev1.PodRunning {
+						return fmt.Errorf("pod %s is not running, phase: %s", pod.Name, pod.Status.Phase)
+					}
+				}
+				return nil
+			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Succeed(), "LeaderWorkerSet pods should be running in unmanaged namespace")
+		})
+
+		It("should not manage a Deployment in a namespace that is not managed", func(ctx context.Context) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "deploy-e2e-unmanaged-"}}
+			cleanupNs, err := testutils.CreateNamespace(kubeClient, ns)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(cleanupNs)
+
+			deploy := testutils.NewTestResourceBuilder(ns.Name, "test-lq").NewDeployment()
+			createdDeploy, err := kubeClient.AppsV1().Deployments(ns.Name).Create(ctx, deploy, metav1.CreateOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(testutils.CleanUpObject, ctx, genericClient, createdDeploy)
+
+			By("verifying Deployment becomes available in unmanaged namespace")
+			Eventually(func() int32 {
+				d, _ := kubeClient.AppsV1().Deployments(ns.Name).Get(ctx, createdDeploy.Name, metav1.GetOptions{})
+				return d.Status.AvailableReplicas
+			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Equal(int32(1)), "Deployment should be available in unmanaged namespace")
+
+			By("verifying no workload is created for Deployment pods in unmanaged namespace")
+			pods, err := kubeClient.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{
+				LabelSelector: "app=test-deployment",
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pods.Items).NotTo(BeEmpty())
+			for _, pod := range pods.Items {
+				expectNoWorkloadForJob(ctx, kueueClient, ns.Name, pod.UID,
+					"No workload should be created for a Deployment pod in an unmanaged namespace",
+					testutils.ConsistentlyTimeout, testutils.ConsistentlyPoll)
+			}
+		})
+
+		It("should not manage a StatefulSet in a namespace that is not managed", func(ctx context.Context) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "ss-e2e-unmanaged-"}}
+			cleanupNs, err := testutils.CreateNamespace(kubeClient, ns)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(cleanupNs)
+
+			ss := testutils.NewTestResourceBuilder(ns.Name, "test-lq").NewStatefulSet()
+			createdSS, err := kubeClient.AppsV1().StatefulSets(ns.Name).Create(ctx, ss, metav1.CreateOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(testutils.CleanUpObject, ctx, genericClient, createdSS)
+
+			By("verifying StatefulSet becomes ready in unmanaged namespace")
+			Eventually(func() int32 {
+				s, _ := kubeClient.AppsV1().StatefulSets(ns.Name).Get(ctx, createdSS.Name, metav1.GetOptions{})
+				return s.Status.ReadyReplicas
+			}, testutils.OperatorReadyTime, testutils.OperatorPoll).Should(Equal(int32(1)), "StatefulSet should be ready in unmanaged namespace")
+
+			By("verifying no workload is created for StatefulSet pods in unmanaged namespace")
+			pods, err := kubeClient.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{
+				LabelSelector: "app=test-statefulset",
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pods.Items).NotTo(BeEmpty())
+			for _, pod := range pods.Items {
+				expectNoWorkloadForJob(ctx, kueueClient, ns.Name, pod.UID,
+					"No workload should be created for a StatefulSet pod in an unmanaged namespace",
+					testutils.ConsistentlyTimeout, testutils.ConsistentlyPoll)
+			}
+		})
+
 		It("should expose metrics endpoint with TLS", func() {
 			ctx := context.TODO()
 			var (
