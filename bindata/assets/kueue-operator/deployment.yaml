@@ -68,8 +68,6 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
         volumeMounts:
-        - mountPath: /visibility
-          name: visibility
         - mountPath: /visibility-certs
           name: visibility-certs
           readOnly: true
@@ -79,6 +77,8 @@ spec:
         - mountPath: /controller_manager_config.yaml
           name: manager-config
           subPath: controller_manager_config.yaml
+        - mountPath: /visibility
+          name: visibility
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -86,8 +86,6 @@ spec:
       serviceAccountName: kueue-controller-manager
       terminationGracePeriodSeconds: 10
       volumes:
-      - emptyDir: {}
-        name: visibility
       - name: visibility-certs
         secret:
           defaultMode: 420
@@ -99,3 +97,5 @@ spec:
       - configMap:
           name: kueue-manager-config
         name: manager-config
+      - emptyDir: {}
+        name: visibility
