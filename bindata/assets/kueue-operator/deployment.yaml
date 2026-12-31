@@ -77,6 +77,8 @@ spec:
         - mountPath: /controller_manager_config.yaml
           name: manager-config
           subPath: controller_manager_config.yaml
+        - mountPath: /visibility
+          name: visibility
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -95,3 +97,5 @@ spec:
       - configMap:
           name: kueue-manager-config
         name: manager-config
+      - emptyDir: {}
+        name: visibility

@@ -226,6 +226,30 @@ def main():
                 "app.openshift.io/name"
             ] = "kueue"
 
+        # Ensure the visibility emptyDir volume and /visibility volumeMount
+        # are present. The operator's manageDeployment reconciler replaces
+        # this emptyDir with the kueue-visibility-server-cert secret at
+        # runtime; without it the visibility server cannot read its TLS
+        # certs from /visibility/tls.crt when internalCertManagement is
+        # disabled.
+        if (
+            kind == "Deployment"
+            and doc["metadata"]["name"] == "kueue-controller-manager"
+        ):
+            volumes = doc["spec"]["template"]["spec"].setdefault("volumes", [])
+            if not any(v.get("name") == "visibility" for v in volumes):
+                volumes.append({"name": "visibility", "emptyDir": {}})
+
+            for container in doc["spec"]["template"]["spec"]["containers"]:
+                if container["name"] == "manager":
+                    mounts = container.setdefault("volumeMounts", [])
+                    if not any(
+                        m.get("mountPath") == "/visibility" for m in mounts
+                    ):
+                        mounts.append(
+                            {"name": "visibility", "mountPath": "/visibility"}
+                        )
+
         # Store files in `bindata/assets/kueue-operator/`
         base_filename = file_map[kind]
         if base_filename not in separated_manifests:
